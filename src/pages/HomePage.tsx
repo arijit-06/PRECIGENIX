@@ -9,10 +9,12 @@ import {
   Pill,
   Sparkles,
   Stethoscope,
+  X,
 } from 'lucide-react';
 import { CheckInModal } from '../components/CheckInModal';
 import { EmergencyModal } from '../components/EmergencyModal';
 import { getTodayIsoDate, useAppStore } from '../store/useAppStore';
+import type { AdherenceLog } from '../types';
 import { formatShortDate, formatTime12h, formatTimestamp } from '../utils/dateFormat';
 
 export function HomePage() {
@@ -27,11 +29,53 @@ export function HomePage() {
   const [checkInOpen, setCheckInOpen] = useState(false);
   const [checkInContextMed, setCheckInContextMed] = useState<string | undefined>();
   const [demoReminderStage, setDemoReminderStage] = useState<null | '30min' | '5min'>(null);
+  const [backfillLog, setBackfillLog] = useState<AdherenceLog | null>(null);
+  const [backfillDate, setBackfillDate] = useState('');
+  const [backfillTime, setBackfillTime] = useState('');
+  const [backfillError, setBackfillError] = useState<string | null>(null);
   const [emergencyState, setEmergencyState] = useState<{
     open: boolean;
     logId: string | null;
     summary: string;
   }>({ open: false, logId: null, summary: '' });
+
+  const openBackfillModal = (log: AdherenceLog) => {
+    setBackfillLog(log);
+    setBackfillDate(log.date);
+    setBackfillTime(log.scheduledTime);
+    setBackfillError(null);
+  };
+
+  const applyBackfillOffset = (minutesLate: number) => {
+    if (!backfillLog) return;
+    const base = new Date(`${backfillLog.date}T${backfillLog.scheduledTime}:00`);
+    if (Number.isNaN(base.getTime())) return;
+    base.setMinutes(base.getMinutes() + minutesLate);
+    const yyyy = base.getFullYear();
+    const mm = String(base.getMonth() + 1).padStart(2, '0');
+    const dd = String(base.getDate()).padStart(2, '0');
+    const hh = String(base.getHours()).padStart(2, '0');
+    const min = String(base.getMinutes()).padStart(2, '0');
+    setBackfillDate(`${yyyy}-${mm}-${dd}`);
+    setBackfillTime(`${hh}:${min}`);
+    setBackfillError(null);
+  };
+
+  const handleSaveBackfill = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!backfillLog || !backfillDate || !backfillTime) return;
+    const consumed = new Date(`${backfillDate}T${backfillTime}:00`);
+    if (!Number.isNaN(consumed.getTime()) && consumed.getTime() > Date.now()) {
+      setBackfillError('Please choose a date and time in the past.');
+      return;
+    }
+    const iso = Number.isNaN(consumed.getTime())
+      ? new Date().toISOString()
+      : consumed.toISOString();
+    backfillMissedDose(backfillLog.id, 'backfilled', iso);
+    setBackfillLog(null);
+    setBackfillError(null);
+  };
 
   const today = getTodayIsoDate();
 
@@ -68,7 +112,7 @@ export function HomePage() {
   };
 
   const handleTriggerDemoReminder = () => {
-    setDemoReminderStage((prev) => (prev === '30min' ? '5min' : '5min'));
+    setDemoReminderStage((prev) => (prev === '30min' ? '5min' : '30min'));
   };
 
   const getReminderBadge = (medTime: string, isTaken: boolean) => {
@@ -252,7 +296,7 @@ export function HomePage() {
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => backfillMissedDose(log.id, 'backfilled')}
+                        onClick={() => openBackfillModal(log)}
                         className="rounded-lg bg-teal-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-teal-800"
                       >
                         Took it
@@ -366,6 +410,145 @@ export function HomePage() {
           );
         })}
       </section>
+
+      {/* Missed Dose Consumption Time Modal */}
+      {backfillLog && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="backfill-title"
+          className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-slate-900/50 p-0 sm:p-4"
+        >
+          <form
+            onSubmit={handleSaveBackfill}
+            className="w-full max-w-md rounded-t-3xl sm:rounded-2xl bg-white p-5 shadow-2xl space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wider text-indigo-700">
+                  Missed Log Recovery
+                </p>
+                <h2 id="backfill-title" className="text-lg font-bold text-slate-900">
+                  When did you take it?
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBackfillLog(null)}
+                aria-label="Close backfill modal"
+                className="rounded-full p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 text-xs text-slate-700">
+              <strong>
+                {backfillLog.medicineName} {backfillLog.dosage}
+              </strong>{' '}
+              — scheduled for {formatShortDate(backfillLog.date)} at{' '}
+              {formatTime12h(backfillLog.scheduledTime)}.
+            </div>
+
+            <div>
+              <p className="text-xs font-semibold text-slate-500 mb-1.5">
+                Quick select
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => applyBackfillOffset(0)}
+                  className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                >
+                  At scheduled time
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyBackfillOffset(30)}
+                  className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                >
+                  ~30 min late
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyBackfillOffset(60)}
+                  className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                >
+                  ~1 hr late
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor="backfill-date"
+                  className="block text-xs font-semibold text-slate-600 mb-1"
+                >
+                  Date taken
+                </label>
+                <input
+                  id="backfill-date"
+                  type="date"
+                  required
+                  max={today}
+                  value={backfillDate}
+                  onChange={(e) => {
+                    setBackfillDate(e.target.value);
+                    setBackfillError(null);
+                  }}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="backfill-time"
+                  className="block text-xs font-semibold text-slate-600 mb-1"
+                >
+                  Time taken
+                </label>
+                <input
+                  id="backfill-time"
+                  type="time"
+                  required
+                  value={backfillTime}
+                  onChange={(e) => {
+                    setBackfillTime(e.target.value);
+                    setBackfillError(null);
+                  }}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {backfillError && (
+              <p className="rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                {backfillError}
+              </p>
+            )}
+
+            <p className="rounded-lg bg-teal-50 border border-teal-100 px-3 py-2 text-[11px] text-teal-900">
+              Logging the actual time helps your doctor spot patterns accurately. Continue your regular schedule—never double up or change your dose without asking your doctor.
+            </p>
+
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setBackfillLog(null)}
+                className="flex-1 rounded-xl border border-slate-200 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="flex-1 rounded-xl bg-teal-700 py-2.5 text-sm font-bold text-white hover:bg-teal-800"
+              >
+                Save Log
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       <CheckInModal
         open={checkInOpen}

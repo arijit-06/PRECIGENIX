@@ -128,6 +128,16 @@ function createInitialSeed() {
       loggedAt: isoTimestampDaysAgo(5, 8, 5),
     },
     {
+      id: 'adh-5-n',
+      medicineId: 'med-metformin',
+      medicineName: 'Metformin',
+      dosage: '500mg',
+      date: isoDateDaysAgo(5),
+      scheduledTime: '21:00',
+      status: 'taken',
+      loggedAt: isoTimestampDaysAgo(5, 21, 12),
+    },
+    {
       id: 'adh-4-m',
       medicineId: 'med-telma',
       medicineName: 'Telma',
@@ -136,6 +146,16 @@ function createInitialSeed() {
       scheduledTime: '08:00',
       status: 'taken',
       loggedAt: isoTimestampDaysAgo(4, 8, 18),
+    },
+    {
+      id: 'adh-4-n',
+      medicineId: 'med-metformin',
+      medicineName: 'Metformin',
+      dosage: '500mg',
+      date: isoDateDaysAgo(4),
+      scheduledTime: '21:00',
+      status: 'taken',
+      loggedAt: isoTimestampDaysAgo(4, 21, 8),
     },
     {
       id: 'adh-3-m',
@@ -148,6 +168,16 @@ function createInitialSeed() {
       loggedAt: isoTimestampDaysAgo(3, 8, 7),
     },
     {
+      id: 'adh-3-n',
+      medicineId: 'med-metformin',
+      medicineName: 'Metformin',
+      dosage: '500mg',
+      date: isoDateDaysAgo(3),
+      scheduledTime: '21:00',
+      status: 'taken',
+      loggedAt: isoTimestampDaysAgo(3, 21, 15),
+    },
+    {
       id: 'adh-2-m',
       medicineId: 'med-telma',
       medicineName: 'Telma',
@@ -156,6 +186,16 @@ function createInitialSeed() {
       scheduledTime: '08:00',
       status: 'taken',
       loggedAt: isoTimestampDaysAgo(2, 8, 15),
+    },
+    {
+      id: 'adh-2-n',
+      medicineId: 'med-metformin',
+      medicineName: 'Metformin',
+      dosage: '500mg',
+      date: isoDateDaysAgo(2),
+      scheduledTime: '21:00',
+      status: 'taken',
+      loggedAt: isoTimestampDaysAgo(2, 21, 4),
     },
     {
       id: 'adh-1-m',
@@ -252,7 +292,11 @@ interface AppState {
   doctorNotes: DoctorNote[];
   // Actions
   markDoseTaken: (medicineId: string) => AdherenceLog | null;
-  backfillMissedDose: (logId: string, status: 'backfilled' | 'skipped') => void;
+  backfillMissedDose: (
+    logId: string,
+    status: 'backfilled' | 'skipped',
+    consumedAt?: string,
+  ) => void;
   addSymptomLog: (log: Omit<SymptomLog, 'id' | 'date' | 'loggedAt'> & { date?: string; loggedAt?: string }) => SymptomLog;
   markEmergencyContactAlerted: (symptomLogId: string) => void;
   addMedicine: (med: {
@@ -315,11 +359,15 @@ export const useAppStore = create<AppState>()(
         return newLog;
       },
 
-      backfillMissedDose: (logId, status) => {
+      backfillMissedDose: (logId, status, consumedAt) => {
         set((state) => ({
           adherenceLogs: state.adherenceLogs.map((log) =>
             log.id === logId
-              ? { ...log, status, loggedAt: new Date().toISOString() }
+              ? {
+                  ...log,
+                  status,
+                  loggedAt: consumedAt ?? new Date().toISOString(),
+                }
               : log,
           ),
         }));

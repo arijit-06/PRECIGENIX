@@ -1,4 +1,4 @@
-import { forwardRef, useMemo } from 'react';
+import { forwardRef } from 'react';
 import type {
   AdherenceLog,
   Medicine,
@@ -13,11 +13,12 @@ interface PrintableSummaryProps {
   adherenceLogs: AdherenceLog[];
   symptomLogs: SymptomLog[];
   patternCallout: string | null;
+  generatedDate: string;
 }
 
 export const PrintableSummary = forwardRef<HTMLDivElement, PrintableSummaryProps>(
   function PrintableSummary(
-    { patient, medicines, adherenceLogs, symptomLogs, patternCallout },
+    { patient, medicines, adherenceLogs, symptomLogs, patternCallout, generatedDate },
     ref,
   ) {
     const takenCount = adherenceLogs.filter(
@@ -31,10 +32,6 @@ export const PrintableSummary = forwardRef<HTMLDivElement, PrintableSummaryProps
       totalDoses > 0 ? Math.round((takenCount / totalDoses) * 100) : 100;
 
     const discomfortLogs = symptomLogs.filter((s) => !s.feelingFine);
-    const generatedDate = useMemo(
-      () => formatShortDate(new Date().toISOString().slice(0, 10)),
-      [],
-    );
 
     return (
       <div

@@ -10,7 +10,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { PrintableSummary } from '../components/PrintableSummary';
-import { useAppStore } from '../store/useAppStore';
+import { getTodayIsoDate, useAppStore } from '../store/useAppStore';
 import type { AdherenceLog, DoseChangeRecord, Severity, SymptomLog } from '../types';
 import { daysSince, formatShortDate, formatTime12h, formatTimestamp } from '../utils/dateFormat';
 
@@ -281,6 +281,9 @@ export function TimelinePage() {
                   </span>
                   <p className="text-[10px] text-slate-400">
                     {formatShortDate(log.date)}
+                    {log.status === 'backfilled'
+                      ? ` • Taken ${formatTimestamp(log.loggedAt)}`
+                      : ''}
                   </p>
                 </div>
               </div>
@@ -297,6 +300,7 @@ export function TimelinePage() {
         adherenceLogs={adherenceLogs}
         symptomLogs={symptomLogs}
         patternCallout={patternCallout}
+        generatedDate={formatShortDate(getTodayIsoDate())}
       />
 
       {/* Visual hint if high severity exists */}
