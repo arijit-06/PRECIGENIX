@@ -1,0 +1,389 @@
+import { useMemo, useState } from 'react';
+import {
+  BellRing,
+  Check,
+  CheckCircle2,
+  Clock,
+  HeartPulse,
+  MessageSquareText,
+  Pill,
+  Sparkles,
+  Stethoscope,
+} from 'lucide-react';
+import { CheckInModal } from '../components/CheckInModal';
+import { EmergencyModal } from '../components/EmergencyModal';
+import { getTodayIsoDate, useAppStore } from '../store/useAppStore';
+import { formatShortDate, formatTime12h, formatTimestamp } from '../utils/dateFormat';
+
+export function HomePage() {
+  const patient = useAppStore((s) => s.patient);
+  const medicines = useAppStore((s) => s.medicines);
+  const adherenceLogs = useAppStore((s) => s.adherenceLogs);
+  const doctorNotes = useAppStore((s) => s.doctorNotes);
+  const markDoseTaken = useAppStore((s) => s.markDoseTaken);
+  const backfillMissedDose = useAppStore((s) => s.backfillMissedDose);
+  const markNoteRead = useAppStore((s) => s.markNoteRead);
+
+  const [checkInOpen, setCheckInOpen] = useState(false);
+  const [checkInContextMed, setCheckInContextMed] = useState<string | undefined>();
+  const [demoReminderStage, setDemoReminderStage] = useState<null | '30min' | '5min'>(null);
+  const [emergencyState, setEmergencyState] = useState<{
+    open: boolean;
+    logId: string | null;
+    summary: string;
+  }>({ open: false, logId: null, summary: '' });
+
+  const today = getTodayIsoDate();
+
+  const missedLogs = useMemo(
+    () => adherenceLogs.filter((l) => l.status === 'missed'),
+    [adherenceLogs],
+  );
+
+  const takenTodayMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const log of adherenceLogs) {
+      if (log.date === today && log.status === 'taken') {
+        map.set(log.medicineId, log.loggedAt);
+      }
+    }
+    return map;
+  }, [adherenceLogs, today]);
+
+  const sortedMedicines = useMemo(
+    () => [...medicines].sort((a, b) => a.time.localeCompare(b.time)),
+    [medicines],
+  );
+
+  const nextUntakenMed = useMemo(
+    () => sortedMedicines.find((m) => !takenTodayMap.has(m.id)) ?? sortedMedicines[0],
+    [sortedMedicines, takenTodayMap],
+  );
+
+  const handleMarkTaken = (medicineId: string, label: string) => {
+    markDoseTaken(medicineId);
+    setDemoReminderStage(null);
+    setCheckInContextMed(label);
+    setCheckInOpen(true);
+  };
+
+  const handleTriggerDemoReminder = () => {
+    setDemoReminderStage((prev) => (prev === '30min' ? '5min' : '5min'));
+  };
+
+  const getReminderBadge = (medTime: string, isTaken: boolean) => {
+    if (isTaken) return null;
+    if (demoReminderStage && nextUntakenMed?.time === medTime) {
+      return demoReminderStage === '5min'
+        ? { label: 'Due in 5 min', style: 'bg-amber-100 text-amber-800 border-amber-200' }
+        : { label: 'In 30 min', style: 'bg-sky-100 text-sky-800 border-sky-200' };
+    }
+
+    const now = new Date();
+    const [h, m] = medTime.split(':').map((v) => Number.parseInt(v, 10));
+    const medMinutes = (h ?? 0) * 60 + (m ?? 0);
+    const nowMinutes = now.getHours() * 60 + now.getMinutes();
+    const diff = medMinutes - nowMinutes;
+
+    if (diff >= -15 && diff <= 5) {
+      return { label: '5-min reminder', style: 'bg-amber-100 text-amber-800 border-amber-200' };
+    }
+    if (diff > 5 && diff <= 30) {
+      return { label: '30-min reminder', style: 'bg-sky-100 text-sky-800 border-sky-200' };
+    }
+    if (diff < -15) {
+      return { label: 'Due now', style: 'bg-amber-50 text-amber-800 border-amber-200' };
+    }
+    return { label: 'Upcoming', style: 'bg-slate-100 text-slate-600 border-slate-200' };
+  };
+
+  return (
+    <div className="space-y-4 pb-6">
+      {/* Greeting Header Card */}
+      <section className="rounded-2xl bg-gradient-to-br from-teal-700 to-teal-800 p-4 text-white shadow-sm">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="text-xs font-medium text-teal-100">
+              {formatShortDate(today)} • Daily Companion
+            </p>
+            <h1 className="mt-0.5 text-xl font-bold">
+              Hello, {patient.name.split(' ')[0]}
+            </h1>
+            <p className="mt-1 text-xs text-teal-100/90">
+              {patient.conditions.join(' • ')}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setCheckInContextMed(undefined);
+              setCheckInOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-3 py-2 text-xs font-semibold text-white backdrop-blur-xs hover:bg-white/25 transition shrink-0"
+          >
+            <HeartPulse className="h-4 w-4" />
+            How I Feel
+          </button>
+        </div>
+
+        <div className="mt-3 flex items-center justify-between gap-2 rounded-xl bg-teal-900/40 px-3 py-2 text-[11px] text-teal-100">
+          <span>Demo helper for presentations:</span>
+          <button
+            type="button"
+            onClick={handleTriggerDemoReminder}
+            className="inline-flex items-center gap-1 rounded-lg bg-amber-300 px-2.5 py-1 text-[11px] font-bold text-slate-900 hover:bg-amber-200 transition"
+          >
+            <BellRing className="h-3.5 w-3.5" />
+            Demo: Trigger Due Reminder
+          </button>
+        </div>
+      </section>
+
+      {/* Active Demo Reminder Banner */}
+      {demoReminderStage && nextUntakenMed && (
+        <section className="rounded-2xl border-2 border-amber-300 bg-amber-50 p-4 shadow-sm animate-in fade-in">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-white">
+                <BellRing className="h-5 w-5" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-amber-800">
+                    {demoReminderStage === '5min'
+                      ? '5-Min Medicine Reminder'
+                      : '30-Min Heads-Up'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDemoReminderStage((s) => (s === '5min' ? '30min' : '5min'))
+                    }
+                    className="text-[11px] underline text-amber-700 hover:text-amber-900"
+                  >
+                    Switch to {demoReminderStage === '5min' ? '30-min' : '5-min'}
+                  </button>
+                </div>
+                <p className="mt-0.5 text-sm font-bold text-slate-900">
+                  {nextUntakenMed.name} {nextUntakenMed.dosage}
+                </p>
+                <p className="text-xs text-slate-600">
+                  {formatTime12h(nextUntakenMed.time)} • {nextUntakenMed.mealTiming}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                handleMarkTaken(
+                  nextUntakenMed.id,
+                  `${nextUntakenMed.name} ${nextUntakenMed.dosage}`,
+                )
+              }
+              className="rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-teal-800 shrink-0"
+            >
+              Mark Taken
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* Doctor Notes from Clinician Tab */}
+      {doctorNotes.length > 0 && (
+        <section className="space-y-2">
+          {doctorNotes.slice(0, 2).map((note) => (
+            <div
+              key={note.id}
+              className={`rounded-2xl border p-4 shadow-xs ${
+                note.action === 'Request Earlier Visit'
+                  ? 'border-amber-300 bg-amber-50'
+                  : 'border-teal-200 bg-teal-50'
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-teal-800">
+                  <Stethoscope className="h-4 w-4" />
+                  Doctor Note • {note.action}
+                </div>
+                {!note.read && (
+                  <button
+                    type="button"
+                    onClick={() => markNoteRead(note.id)}
+                    className="text-[11px] font-semibold text-teal-700 hover:underline"
+                  >
+                    Mark read
+                  </button>
+                )}
+              </div>
+              <p className="mt-1.5 text-sm text-slate-800 leading-relaxed">
+                {note.messageToPatient}
+              </p>
+              <p className="mt-1 text-[11px] text-slate-500">
+                Received at {formatTimestamp(note.createdAt)}
+              </p>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {/* Missed Log Recovery Banner */}
+      {missedLogs.length > 0 && (
+        <section className="rounded-2xl border border-indigo-200 bg-indigo-50/80 p-4">
+          <div className="flex items-start gap-3">
+            <MessageSquareText className="h-5 w-5 shrink-0 text-indigo-700 mt-0.5" />
+            <div className="flex-1">
+              <p className="text-sm font-semibold text-indigo-950">
+                Missed last night&apos;s log? Tap to log or mark as skipped — no broken streaks
+              </p>
+              <div className="mt-2.5 space-y-2">
+                {missedLogs.map((log) => (
+                  <div
+                    key={log.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white px-3 py-2 border border-indigo-100"
+                  >
+                    <div className="text-xs">
+                      <span className="font-bold text-slate-900">
+                        {log.medicineName} {log.dosage}
+                      </span>{' '}
+                      <span className="text-slate-500">
+                        ({formatShortDate(log.date)} • {formatTime12h(log.scheduledTime)})
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => backfillMissedDose(log.id, 'backfilled')}
+                        className="rounded-lg bg-teal-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-teal-800"
+                      >
+                        Took it
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => backfillMissedDose(log.id, 'skipped')}
+                        className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                      >
+                        Mark Skipped
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Today's Medicine Schedule */}
+      <section className="space-y-2.5">
+        <div className="flex items-center justify-between px-1">
+          <h2 className="text-sm font-bold uppercase tracking-wider text-slate-500">
+            Today&apos;s Medicines
+          </h2>
+          <span className="text-xs font-medium text-slate-500">
+            {takenTodayMap.size} of {sortedMedicines.length} taken
+          </span>
+        </div>
+
+        {sortedMedicines.map((med) => {
+          const takenAt = takenTodayMap.get(med.id);
+          const isTaken = Boolean(takenAt);
+          const badge = getReminderBadge(med.time, isTaken);
+
+          return (
+            <div
+              key={med.id}
+              className={`rounded-2xl border p-4 transition ${
+                isTaken
+                  ? 'border-emerald-200 bg-emerald-50/50'
+                  : 'border-slate-200 bg-white shadow-xs'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div
+                    className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${
+                      isTaken
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-teal-50 text-teal-700'
+                    }`}
+                  >
+                    {isTaken ? (
+                      <CheckCircle2 className="h-5 w-5" />
+                    ) : (
+                      <Pill className="h-5 w-5" />
+                    )}
+                  </div>
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-base font-bold text-slate-900">
+                        {med.name} {med.dosage}
+                      </h3>
+                      {badge && (
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${badge.style}`}
+                        >
+                          {badge.label}
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-1 flex items-center gap-2 text-xs text-slate-500">
+                      <Clock className="h-3.5 w-3.5" />
+                      <span>
+                        {med.slotLabel} • {formatTime12h(med.time)} • {med.mealTiming}
+                      </span>
+                    </div>
+                    {med.lastDoseChangeDate && (
+                      <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-teal-700">
+                        <Sparkles className="h-3 w-3" />
+                        Dose updated on {formatShortDate(med.lastDoseChangeDate)}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {isTaken ? (
+                  <div className="text-right shrink-0">
+                    <span className="inline-flex items-center gap-1 rounded-xl bg-emerald-100 px-3 py-1.5 text-xs font-bold text-emerald-800">
+                      <Check className="h-3.5 w-3.5" /> Taken
+                    </span>
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      {takenAt ? formatTimestamp(takenAt) : ''}
+                    </p>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleMarkTaken(med.id, `${med.name} ${med.dosage}`)
+                    }
+                    className="rounded-xl bg-teal-700 px-4 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-teal-800 active:scale-95 transition shrink-0"
+                  >
+                    Mark Taken
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </section>
+
+      <CheckInModal
+        open={checkInOpen}
+        contextMedicineName={checkInContextMed}
+        onClose={() => setCheckInOpen(false)}
+        onHighSeverityTriggered={(logId, summary) =>
+          setEmergencyState({ open: true, logId, summary })
+        }
+      />
+
+      <EmergencyModal
+        open={emergencyState.open}
+        symptomLogId={emergencyState.logId}
+        summary={emergencyState.summary}
+        onClose={() =>
+          setEmergencyState({ open: false, logId: null, summary: '' })
+        }
+      />
+    </div>
+  );
+}
