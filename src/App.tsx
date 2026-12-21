@@ -13,9 +13,30 @@ export function App() {
     <BrowserRouter>
       <Routes>
         <Route element={<Layout />}>
-          <Route path="/" element={<HomePage />} />
-          <Route path="/timeline" element={<TimelinePage />} />
-          <Route path="/meds" element={<MedsPage />} />
+          <Route
+            path="/"
+            element={
+              <ProtectedRoute allowedRoles={['patient']}>
+                <HomePage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/timeline"
+            element={
+              <ProtectedRoute allowedRoles={['patient']}>
+                <TimelinePage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/meds"
+            element={
+              <ProtectedRoute allowedRoles={['patient']}>
+                <MedsPage />
+              </ProtectedRoute>
+            }
+          />
           <Route
             path="/doctor"
             element={

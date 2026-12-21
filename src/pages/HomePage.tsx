@@ -20,6 +20,7 @@ import { useDoseReminders } from '../hooks/useDoseReminders';
 import {
   fetchPatientNotesApi,
   getApiConfig,
+  getAuthUser,
   recordAdherenceApi,
 } from '../services/api';
 import { getTodayIsoDate, useAppStore } from '../store/useAppStore';
@@ -208,10 +209,15 @@ export function HomePage() {
               {formatShortDate(today)} • Daily Companion
             </p>
             <h1 className="mt-0.5 text-xl font-bold">
-              Hello, {patient.name.split(' ')[0]}
+              Hello,{' '}
+              {(
+                (!useMock ? getAuthUser()?.full_name : null) ?? patient.name
+              ).split(' ')[0]}
             </h1>
             <p className="mt-1 text-xs text-teal-100/90">
-              {patient.conditions.join(' • ')}
+              {useMock
+                ? patient.conditions.join(' • ')
+                : `Tag: ${getAuthUser()?.patient_hash ?? '—'}`}
             </p>
           </div>
           <div className="flex flex-col gap-1.5 shrink-0">

@@ -3,18 +3,23 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
   CalendarClock,
+  Download,
   Home,
   LogIn,
   LogOut,
   Pill,
+  RefreshCw,
   Settings,
   Shield,
   Stethoscope,
   User,
+  X,
 } from 'lucide-react';
+import { usePwaInstall } from '../hooks/usePwaInstall';
 import {
   AUTH_EXPIRED_EVENT,
   clearAuthSession,
+  getApiConfig,
   getAuthUser,
 } from '../services/api';
 import { getHighestActiveSeverity, useAppStore } from '../store/useAppStore';
@@ -27,9 +32,21 @@ export function Layout() {
   const isWideMode = isDoctorMode || location.pathname.startsWith('/admin');
   const [devOpen, setDevOpen] = useState(false);
 
+  const { useMock } = getApiConfig();
   const authUser = getAuthUser();
+  const canShowPatientNav = useMock || authUser?.role === 'patient';
+  const showRoleSwitcher = useMock;
+  const showAdminIcon = useMock || authUser?.role === 'admin';
   const symptomLogs = useAppStore((s) => s.symptomLogs);
   const highestSeverity = getHighestActiveSeverity(symptomLogs);
+  const {
+    isInstalled,
+    updateAvailable,
+    statusMessage,
+    showInstructions,
+    setShowInstructions,
+    triggerInstallOrUpdate,
+  } = usePwaInstall();
 
   useEffect(() => {
     const onAuthExpired = () => navigate('/login', { replace: true });
@@ -66,51 +83,81 @@ export function Layout() {
           </div>
 
           <div className="flex items-center gap-2">
-            {/* Patient App <-> Doctor Tab Switcher */}
-            <div className="inline-flex rounded-xl bg-slate-100 p-0.5 border border-slate-200">
-              <button
-                type="button"
-                onClick={() => navigate('/')}
-                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold transition ${
-                  !isDoctorMode
-                    ? 'bg-white text-teal-800 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <User className="h-3.5 w-3.5" />
-                Patient App
-              </button>
-              <button
-                type="button"
-                onClick={() => navigate('/doctor')}
-                className={`relative inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold transition ${
-                  isDoctorMode
-                    ? 'bg-slate-900 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Stethoscope className="h-3.5 w-3.5" />
-                Doctor Tab
-                {highestSeverity !== 'Low' && (
-                  <span
-                    aria-label={`${highestSeverity} severity alert`}
-                    className={`ml-0.5 h-2 w-2 rounded-full ${
-                      highestSeverity === 'High' ? 'bg-red-500' : 'bg-amber-500'
-                    }`}
-                  />
-                )}
-              </button>
-            </div>
+            {/* Patient App <-> Doctor Tab Switcher (v1 demo mode only) */}
+            {showRoleSwitcher ? (
+              <div className="inline-flex rounded-xl bg-slate-100 p-0.5 border border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => navigate('/')}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold transition ${
+                    !isDoctorMode
+                      ? 'bg-white text-teal-800 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <User className="h-3.5 w-3.5" />
+                  Patient App
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('/doctor')}
+                  className={`relative inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold transition ${
+                    isDoctorMode
+                      ? 'bg-slate-900 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Stethoscope className="h-3.5 w-3.5" />
+                  Doctor Tab
+                  {highestSeverity !== 'Low' && (
+                    <span
+                      aria-label={`${highestSeverity} severity alert`}
+                      className={`ml-0.5 h-2 w-2 rounded-full ${
+                        highestSeverity === 'High' ? 'bg-red-500' : 'bg-amber-500'
+                      }`}
+                    />
+                  )}
+                </button>
+              </div>
+            ) : authUser ? (
+              <span className="rounded-lg bg-slate-100 border border-slate-200 px-2.5 py-1 text-xs font-bold capitalize text-slate-700">
+                {authUser.role}
+              </span>
+            ) : null}
 
             <button
               type="button"
-              onClick={() => navigate('/admin')}
-              aria-label="Open Admin Console"
-              title="Admin Console"
-              className="rounded-xl p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+              onClick={() => void triggerInstallOrUpdate()}
+              aria-label={isInstalled || updateAvailable ? 'Update App' : 'Install App'}
+              title={
+                updateAvailable
+                  ? 'Update available — tap to update'
+                  : isInstalled
+                    ? 'Check for app updates'
+                    : 'Install Between Visits app'
+              }
+              className="relative rounded-xl p-1.5 text-teal-700 hover:bg-teal-50"
             >
-              <Shield className="h-4 w-4" />
+              {isInstalled || updateAvailable ? (
+                <RefreshCw className="h-4 w-4" />
+              ) : (
+                <Download className="h-4 w-4" />
+              )}
+              {updateAvailable && (
+                <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-amber-500 animate-pulse" />
+              )}
             </button>
+            {showAdminIcon && (
+              <button
+                type="button"
+                onClick={() => navigate('/admin')}
+                aria-label="Open Admin Console"
+                title="Admin Console"
+                className="rounded-xl p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+              >
+                <Shield className="h-4 w-4" />
+              </button>
+            )}
             {authUser ? (
               <button
                 type="button"
@@ -155,7 +202,7 @@ export function Layout() {
       </main>
 
       {/* Patient Bottom Navigation */}
-      {!isWideMode && !location.pathname.startsWith('/login') && (
+      {!isWideMode && !location.pathname.startsWith('/login') && canShowPatientNav && (
         <nav
           aria-label="Patient Navigation"
           className="no-print fixed bottom-0 inset-x-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur-xs"
@@ -200,6 +247,59 @@ export function Layout() {
       )}
 
       <DevSettingsModal open={devOpen} onClose={() => setDevOpen(false)} />
+
+      {/* PWA Install / Update Toast */}
+      {statusMessage && (
+        <div
+          role="status"
+          className="no-print fixed top-14 left-1/2 -translate-x-1/2 z-50 rounded-full bg-slate-900 px-4 py-2 text-xs font-semibold text-white shadow-lg"
+        >
+          {statusMessage}
+        </div>
+      )}
+
+      {/* Fallback Install Instructions Modal (iOS Safari / browsers without prompt) */}
+      {showInstructions && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+        >
+          <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl space-y-3">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+              <h2 className="text-base font-bold text-slate-900">
+                Install Between Visits
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowInstructions(false)}
+                aria-label="Close install instructions"
+                className="rounded-full p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Add <strong>Between Visits</strong> to your home screen for quick 1-tap access. Future updates apply automatically (or tap the refresh button in the header).
+            </p>
+            <div className="space-y-2 rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs text-slate-700">
+              <p>
+                <strong>iPhone / iPad (Safari):</strong> Tap the <strong>Share</strong> icon, then choose <strong>Add to Home Screen</strong>.
+              </p>
+              <p>
+                <strong>Android / Desktop (Chrome/Edge):</strong> Open the browser menu (<strong>⋮</strong>) and tap <strong>Install app</strong> or <strong>Add to Home screen</strong>.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowInstructions(false)}
+              className="w-full rounded-xl bg-teal-700 py-2 text-xs font-bold text-white hover:bg-teal-800"
+            >
+              Got it
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
