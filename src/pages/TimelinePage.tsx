@@ -1,4 +1,4 @@
-import { useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useReactToPrint } from 'react-to-print';
 import {
   AlertTriangle,
@@ -10,8 +10,21 @@ import {
   XCircle,
 } from 'lucide-react';
 import { PrintableSummary } from '../components/PrintableSummary';
+import {
+  fetchPatientSummaryApi,
+  getApiConfig,
+  type PatientSummaryResponse,
+} from '../services/api';
 import { getTodayIsoDate, useAppStore } from '../store/useAppStore';
-import type { AdherenceLog, DoseChangeRecord, Severity, SymptomLog } from '../types';
+import type {
+  AdherenceLog,
+  DoctorNote,
+  DoseChangeRecord,
+  MealTiming,
+  Medicine,
+  Severity,
+  SymptomLog,
+} from '../types';
 import { daysSince, formatShortDate, formatTime12h, formatTimestamp } from '../utils/dateFormat';
 
 type TimelineEvent =
@@ -26,10 +39,96 @@ const SEVERITY_BADGE: Record<Severity, string> = {
 };
 
 export function TimelinePage() {
+  const { useMock } = getApiConfig();
   const patient = useAppStore((s) => s.patient);
-  const medicines = useAppStore((s) => s.medicines);
-  const adherenceLogs = useAppStore((s) => s.adherenceLogs);
-  const symptomLogs = useAppStore((s) => s.symptomLogs);
+  const storeMedicines = useAppStore((s) => s.medicines);
+  const storeAdherenceLogs = useAppStore((s) => s.adherenceLogs);
+  const storeSymptomLogs = useAppStore((s) => s.symptomLogs);
+  const storeDoctorNotes = useAppStore((s) => s.doctorNotes);
+
+  const [serverSummary, setServerSummary] = useState<PatientSummaryResponse | null>(null);
+
+  useEffect(() => {
+    if (useMock) return;
+    let active = true;
+    fetchPatientSummaryApi()
+      .then((sum) => {
+        if (active) setServerSummary(sum);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [useMock]);
+
+  const medicines = useMemo<Medicine[]>(() => {
+    if (useMock || !serverSummary) return storeMedicines;
+    return serverSummary.medicines.map((m) => ({
+      id: m.id,
+      name: m.name,
+      dosage: m.dosage,
+      time: m.schedule_time,
+      slotLabel: 'Morning',
+      mealTiming: m.meal_timing as MealTiming,
+      lastDoseChangeDate: m.last_dose_change_date ?? undefined,
+      doseChanges: serverSummary.dose_changes
+        .filter((dc) => dc.medicine_id === m.id)
+        .map((dc) => ({
+          id: dc.id,
+          date: dc.changed_at.slice(0, 10),
+          previousDosage: dc.old_dosage,
+          newDosage: dc.new_dosage,
+        })),
+    }));
+  }, [useMock, serverSummary, storeMedicines]);
+
+  const symptomLogs = useMemo<SymptomLog[]>(() => {
+    if (useMock || !serverSummary) return storeSymptomLogs;
+    return serverSummary.symptom_logs
+      .filter((l) => l.log_type === 'checkin')
+      .map((l) => ({
+        id: l.id,
+        date: l.created_at.slice(0, 10),
+        loggedAt: l.created_at,
+        feelingFine: l.symptoms.length === 0 && !l.free_text,
+        symptoms: l.symptoms,
+        freeText: l.free_text,
+        severity: l.triage_severity,
+        isHardRedFlag: l.is_hard_red_flag,
+        isRepeatedPattern: l.is_repeated_pattern,
+        patternSummary: l.pattern_summary,
+        doctorSummary: l.doctor_summary,
+        patientMessage: '',
+      }));
+  }, [useMock, serverSummary, storeSymptomLogs]);
+
+  const adherenceLogs = useMemo<AdherenceLog[]>(() => {
+    if (useMock || !serverSummary) return storeAdherenceLogs;
+    return serverSummary.symptom_logs
+      .filter((l) => l.log_type === 'taken' || l.log_type === 'missed' || l.log_type === 'backfilled')
+      .map((l) => ({
+        id: l.id,
+        medicineId: '',
+        medicineName: l.doctor_summary,
+        dosage: '',
+        date: l.created_at.slice(0, 10),
+        scheduledTime: '08:00',
+        status: l.log_type as AdherenceLog['status'],
+        loggedAt: l.created_at,
+      }));
+  }, [useMock, serverSummary, storeAdherenceLogs]);
+
+  const doctorNotes = useMemo<DoctorNote[]>(() => {
+    if (useMock || !serverSummary) return storeDoctorNotes;
+    return serverSummary.reviews.map((r) => ({
+      id: r.id,
+      createdAt: r.created_at,
+      action: r.action,
+      messageToPatient: r.message_to_patient,
+      clinicalNote: r.clinical_note,
+      isSimulatedDoctor: r.is_simulated_doctor,
+    }));
+  }, [useMock, serverSummary, storeDoctorNotes]);
 
   const printRef = useRef<HTMLDivElement>(null);
   const handlePrint = useReactToPrint({
@@ -299,6 +398,7 @@ export function TimelinePage() {
         medicines={medicines}
         adherenceLogs={adherenceLogs}
         symptomLogs={symptomLogs}
+        doctorNotes={doctorNotes}
         patternCallout={patternCallout}
         generatedDate={formatShortDate(getTodayIsoDate())}
       />

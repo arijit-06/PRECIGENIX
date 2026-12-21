@@ -10,7 +10,7 @@ import {
   Stethoscope,
   X,
 } from 'lucide-react';
-import { triageCheckIn } from '../services/api';
+import { recordFeelingFineApi, triageCheckIn } from '../services/api';
 import { useAppStore } from '../store/useAppStore';
 import type { TriageResponse } from '../types';
 
@@ -102,6 +102,9 @@ export function CheckInModal({
   };
 
   const handleFeelingFine = () => {
+    void recordFeelingFineApi().catch(() => {
+      // Keep local log even if offline
+    });
     addSymptomLog({
       feelingFine: true,
       symptoms: [],

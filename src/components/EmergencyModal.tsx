@@ -9,6 +9,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { logEmergencyAlertApi } from '../services/api';
 import { useAppStore } from '../store/useAppStore';
 
 interface EmergencyModalProps {
@@ -44,13 +45,14 @@ export function EmergencyModal({
       if (symptomLogId) {
         markEmergencyContactAlerted(symptomLogId);
       }
+      void logEmergencyAlertApi(summary, patient.emergencyContactPhone);
     }, 600);
 
     return () => {
       window.clearTimeout(timer);
       setSpouseAlertSent(false);
     };
-  }, [open, symptomLogId, markEmergencyContactAlerted]);
+  }, [open, symptomLogId, markEmergencyContactAlerted, summary, patient.emergencyContactPhone]);
 
   useEffect(() => {
     if (!open || muted) {
@@ -202,7 +204,7 @@ export function EmergencyModal({
             {patient.emergencyContactName} ({patient.emergencyContactPhone})
           </p>
           <p className="mt-1 text-xs text-slate-600 bg-slate-50 rounded-lg p-2.5 border border-slate-200">
-            [Simulated SMS/WhatsApp] &ldquo;Urgent alert from Between Visits: {patient.name} logged a high-severity symptom alert. Urgent flag also sent to Dr. Verma&apos;s portal.&rdquo;
+            [Simulated SMS/WhatsApp] &ldquo;Urgent alert from Between Visits: {patient.name} logged a high-severity symptom alert. Urgent flag also sent to Dr. Meera Sen&apos;s portal.&rdquo;
           </p>
         </div>
 

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Bot,
@@ -6,12 +6,22 @@ import {
   CheckCheck,
   Loader2,
   Pill,
+  RefreshCw,
+  ScanLine,
   Send,
   ShieldAlert,
   Stethoscope,
   UserCheck,
 } from 'lucide-react';
-import { requestDoctorReview } from '../services/api';
+import {
+  fetchLinkedPatients,
+  fetchLinkedPatientSummary,
+  getApiConfig,
+  requestDoctorReview,
+  sendDoctorNoteApi,
+  type LinkedPatientItem,
+  type LinkedPatientSummary,
+} from '../services/api';
 import {
   getHighestActiveSeverity,
   STATIC_MOCK_PATIENTS,
@@ -19,6 +29,12 @@ import {
 } from '../store/useAppStore';
 import type { DoctorReviewResponse, Severity } from '../types';
 import { formatShortDate, formatTimestamp } from '../utils/dateFormat';
+
+const ScanPatientQrModal = lazy(() =>
+  import('../components/ScanPatientQrModal').then((m) => ({
+    default: m.ScanPatientQrModal,
+  })),
+);
 
 const SEVERITY_RANK: Record<Severity, number> = {
   High: 3,
@@ -33,134 +49,319 @@ const SEVERITY_STYLE: Record<Severity, string> = {
 };
 
 export function DoctorPage() {
-  const patient = useAppStore((s) => s.patient);
-  const medicines = useAppStore((s) => s.medicines);
-  const symptomLogs = useAppStore((s) => s.symptomLogs);
-  const doctorNotes = useAppStore((s) => s.doctorNotes);
+  const { useMock } = getApiConfig();
+
+  // v1 mock store
+  const mockPatient = useAppStore((s) => s.patient);
+  const mockMedicines = useAppStore((s) => s.medicines);
+  const mockSymptomLogs = useAppStore((s) => s.symptomLogs);
+  const mockDoctorNotes = useAppStore((s) => s.doctorNotes);
   const acknowledgeAllFlags = useAppStore((s) => s.acknowledgeAllFlags);
   const addDoctorNote = useAppStore((s) => s.addDoctorNote);
 
-  const [selectedPatientId, setSelectedPatientId] = useState<string>(patient.id);
+  // Shared UI state
+  const [selectedMockId, setSelectedMockId] = useState<string>(mockPatient.id);
+  const [linkedPatients, setLinkedPatients] = useState<LinkedPatientItem[]>([]);
+  const [selectedHash, setSelectedHash] = useState<string | null>(null);
+  const [selectedSummary, setSelectedSummary] = useState<LinkedPatientSummary | null>(null);
+  const [loadingQueue, setLoadingQueue] = useState(false);
+  const [loadingSummary, setLoadingSummary] = useState(false);
+  const [scanQrOpen, setScanQrOpen] = useState(false);
   const [customNote, setCustomNote] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
   const [aiResult, setAiResult] = useState<DoctorReviewResponse | null>(null);
-  const [actionFeedback, setActionFeedback] = useState<string | null>(null);
+  const [actionFeedback, setActionFeedback] = useState<{ msg: string; error?: boolean } | null>(null);
 
-  const arunHighestSeverity = useMemo(
-    () => getHighestActiveSeverity(symptomLogs),
-    [symptomLogs],
+  const showToast = (msg: string, error = false) => {
+    setActionFeedback({ msg, error });
+    window.setTimeout(() => setActionFeedback(null), 4000);
+  };
+
+  const reloadQueue = async () => {
+    if (useMock) return;
+    setLoadingQueue(true);
+    try {
+      const list = await fetchLinkedPatients();
+      setLinkedPatients(list);
+      setSelectedHash((prev) =>
+        prev && list.some((p) => p.patient_hash === prev)
+          ? prev
+          : list[0]?.patient_hash ?? null,
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Failed to load linked patients.',
+        true,
+      );
+    } finally {
+      setLoadingQueue(false);
+    }
+  };
+
+  const reloadSummary = async (hash: string) => {
+    if (useMock) return;
+    setLoadingSummary(true);
+    try {
+      const sum = await fetchLinkedPatientSummary(hash);
+      setSelectedSummary(sum);
+    } catch (err) {
+      setSelectedSummary(null);
+      showToast(
+        err instanceof Error ? err.message : 'Failed to load patient summary.',
+        true,
+      );
+    } finally {
+      setLoadingSummary(false);
+    }
+  };
+
+  useEffect(() => {
+    if (useMock) return;
+    let active = true;
+    fetchLinkedPatients()
+      .then((list) => {
+        if (!active) return;
+        setLinkedPatients(list);
+        if (list.length > 0) {
+          setSelectedHash((prev) => prev ?? list[0].patient_hash);
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        setActionFeedback({
+          msg: err instanceof Error ? err.message : 'Failed to load linked patients.',
+          error: true,
+        });
+      });
+    return () => {
+      active = false;
+    };
+  }, [useMock]);
+
+  useEffect(() => {
+    if (useMock || !selectedHash) return;
+    let active = true;
+    fetchLinkedPatientSummary(selectedHash)
+      .then((sum) => {
+        if (active) setSelectedSummary(sum);
+      })
+      .catch(() => {
+        if (active) setSelectedSummary(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [useMock, selectedHash]);
+
+  // Derived view models for v1 mock vs v2 live Postgres
+  const mockHighestSeverity = useMemo(
+    () => getHighestActiveSeverity(mockSymptomLogs),
+    [mockSymptomLogs],
   );
 
-  const queue = useMemo(() => {
+  const mockQueue = useMemo(() => {
     const arunEntry = {
-      id: patient.id,
-      name: patient.name,
-      age: patient.age,
-      conditions: patient.conditions,
-      highestSeverity: arunHighestSeverity,
+      id: mockPatient.id,
+      name: mockPatient.name,
+      subtitle: mockPatient.conditions.join(' • '),
+      highestSeverity: mockHighestSeverity,
       isLive: true,
-      lastLogDate: symptomLogs[0]?.date ?? 'Today',
     };
-
     const others = STATIC_MOCK_PATIENTS.map((p) => ({
-      ...p,
+      id: p.id,
+      name: p.name,
+      subtitle: p.conditions.join(' • '),
+      highestSeverity: p.highestSeverity,
       isLive: false,
     }));
-
     return [arunEntry, ...others].sort(
       (a, b) => SEVERITY_RANK[b.highestSeverity] - SEVERITY_RANK[a.highestSeverity],
     );
-  }, [patient, arunHighestSeverity, symptomLogs]);
+  }, [mockPatient, mockHighestSeverity]);
 
-  const selectedStaticPatient = STATIC_MOCK_PATIENTS.find(
-    (p) => p.id === selectedPatientId,
-  );
-  const isArunSelected = selectedPatientId === patient.id;
-
-  const flaggedLogs = useMemo(
-    () => symptomLogs.filter((s) => !s.feelingFine),
-    [symptomLogs],
+  const activeLinkedItem = useMemo(
+    () => linkedPatients.find((p) => p.patient_hash === selectedHash) ?? null,
+    [linkedPatients, selectedHash],
   );
 
-  const showToast = (msg: string) => {
-    setActionFeedback(msg);
-    window.setTimeout(() => setActionFeedback(null), 3500);
-  };
+  const selectedStaticMock = STATIC_MOCK_PATIENTS.find((p) => p.id === selectedMockId);
 
-  const handleAcknowledge = () => {
+  const handleClinicianNote = async (
+    action: DoctorReviewResponse['action'],
+    messageToPatient: string,
+    clinicalNote = '',
+  ) => {
+    if (!useMock) {
+      if (!selectedHash) {
+        showToast('Select or link a patient first.', true);
+        return false;
+      }
+      try {
+        await sendDoctorNoteApi({
+          patient_hash: selectedHash,
+          action,
+          message_to_patient: messageToPatient,
+          clinical_note: clinicalNote,
+        });
+        await reloadSummary(selectedHash);
+        showToast(`Saved (${action}) and delivered to patient.`);
+        return true;
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : 'Failed to send note to server.',
+          true,
+        );
+        return false;
+      }
+    }
+
     acknowledgeAllFlags();
     addDoctorNote({
-      action: 'Acknowledge',
-      messageToPatient:
-        'Your doctor has reviewed your recent symptom logs. Continue your dose as prescribed and never change your dose without asking your doctor.',
+      action,
+      clinicalNote,
+      messageToPatient,
       isSimulatedDoctor: true,
     });
-    showToast('Flags acknowledged and confirmation sent to Patient Home.');
+    showToast(`Saved (${action}) — visible on Patient Home.`);
+    return true;
   };
 
-  const handleRequestEarlierVisit = () => {
-    acknowledgeAllFlags();
-    addDoctorNote({
-      action: 'Request Earlier Visit',
-      messageToPatient:
-        'Dr. Verma requests an earlier clinic visit this week to review your recent symptoms after your dose change. Continue your dose as prescribed until your visit.',
-      isSimulatedDoctor: true,
-    });
-    showToast('Earlier visit request sent to Patient Home.');
-  };
+  const handleAcknowledge = () =>
+    void handleClinicianNote(
+      'Acknowledge',
+      'Your doctor has reviewed your recent symptom logs. Continue your dose as prescribed and never change your dose without asking your doctor.',
+    );
 
-  const handleSendCustomNote = (e: React.FormEvent) => {
+  const handleRequestEarlierVisit = () =>
+    void handleClinicianNote(
+      'Request Earlier Visit',
+      'Dr. Meera Sen requests an earlier clinic visit this week to review your recent symptoms after your dose change. Continue your dose as prescribed until your visit.',
+    );
+
+  const handleSendCustomNote = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!customNote.trim()) return;
-    addDoctorNote({
-      action: 'Send Note',
-      messageToPatient: customNote.trim(),
-      isSimulatedDoctor: true,
-    });
-    setCustomNote('');
-    showToast('Note sent to Patient Home.');
+    const ok = await handleClinicianNote('Send Note', customNote.trim());
+    if (ok) setCustomNote('');
   };
 
   const handleRunAiReview = async () => {
     setAiLoading(true);
     setAiResult(null);
     try {
-      const result = await requestDoctorReview({
-        patientName: patient.name,
-        activeMedicines: medicines.map((m) => ({
-          name: m.name,
-          dosage: m.dosage,
-          lastDoseChangeDate: m.lastDoseChangeDate,
-        })),
-        flaggedLogs: flaggedLogs.map((l) => ({
-          date: l.date,
-          symptoms: l.symptoms,
-          severity: l.severity,
-          doctorSummary: l.doctorSummary,
-        })),
-      });
+      const payload = useMock
+        ? {
+            patientName: mockPatient.name,
+            activeMedicines: mockMedicines.map((m) => ({
+              name: m.name,
+              dosage: m.dosage,
+              lastDoseChangeDate: m.lastDoseChangeDate,
+            })),
+            flaggedLogs: mockSymptomLogs
+              .filter((l) => !l.feelingFine)
+              .map((l) => ({
+                date: l.date,
+                symptoms: l.symptoms,
+                severity: l.severity,
+                doctorSummary: l.doctorSummary,
+              })),
+          }
+        : {
+            ...(selectedHash ? { patient_hash: selectedHash } : {}),
+            patientName: selectedSummary?.full_name ?? '',
+            activeMedicines: [],
+            flaggedLogs: [],
+          };
+
+      const result = await requestDoctorReview(payload);
       setAiResult(result);
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : 'Failed to run AI Doctor Review.',
+        true,
       );
     } finally {
       setAiLoading(false);
     }
   };
 
-  const handleSendAiNote = () => {
+  const handleSendAiNote = async () => {
     if (!aiResult) return;
-    acknowledgeAllFlags();
-    addDoctorNote({
-      action: aiResult.action,
-      clinicalNote: aiResult.clinicalNote,
-      messageToPatient: aiResult.messageToPatient,
-      isSimulatedDoctor: true,
-    });
-    setAiResult(null);
-    showToast('AI Doctor Review decision sent to Patient Home.');
+    const ok = await handleClinicianNote(
+      aiResult.action,
+      aiResult.messageToPatient,
+      aiResult.clinicalNote,
+    );
+    if (ok) setAiResult(null);
   };
+
+  // Unified detail panel data
+  const showDetail = useMock ? selectedMockId === mockPatient.id : Boolean(selectedHash && selectedSummary);
+  const displayName = useMock ? mockPatient.name : (selectedSummary?.full_name ?? '');
+  const displaySubtitle = useMock
+    ? `${mockPatient.conditions.join(' • ')} • Emergency Contact: ${mockPatient.emergencyContactName} (${mockPatient.emergencyContactPhone})`
+    : `Tag: ${selectedHash ?? ''} • Emergency Contact: ${activeLinkedItem?.emergency_contact_phone ?? 'Not provided'}`;
+  const displaySeverity: Severity = useMock
+    ? mockHighestSeverity
+    : (activeLinkedItem?.highest_severity ?? 'Low');
+
+  const displayMedicines = useMock
+    ? mockMedicines.map((m) => ({
+        id: m.id,
+        name: m.name,
+        dosage: m.dosage,
+        schedule: `${m.slotLabel} • ${m.mealTiming}`,
+        lastDoseChangeDate: m.lastDoseChangeDate ?? null,
+      }))
+    : (selectedSummary?.medicines ?? []).map((m) => ({
+        id: m.id,
+        name: m.name,
+        dosage: m.dosage,
+        schedule: `${m.schedule_time} • ${m.meal_timing}`,
+        lastDoseChangeDate: m.last_dose_change_date,
+      }));
+
+  const displayLogs = useMock
+    ? mockSymptomLogs
+        .filter((l) => !l.feelingFine)
+        .map((l) => ({
+          id: l.id,
+          severity: l.severity,
+          isHardRedFlag: l.isHardRedFlag,
+          isRepeatedPattern: l.isRepeatedPattern,
+          acknowledged: Boolean(l.acknowledgedByDoctor),
+          dateLabel: `${formatShortDate(l.date)} • ${formatTimestamp(l.loggedAt)}`,
+          symptoms: l.symptoms,
+          doctorSummary: l.doctorSummary,
+          alerted: Boolean(l.emergencyContactAlerted),
+        }))
+    : (selectedSummary?.symptom_logs ?? [])
+        .filter((l) => l.log_type === 'checkin' && l.symptoms.length > 0)
+        .map((l) => ({
+          id: l.id,
+          severity: l.triage_severity,
+          isHardRedFlag: l.is_hard_red_flag,
+          isRepeatedPattern: l.is_repeated_pattern,
+          acknowledged: false,
+          dateLabel: new Date(l.created_at).toLocaleString('en-IN'),
+          symptoms: l.symptoms,
+          doctorSummary: l.doctor_summary,
+          alerted: false,
+        }));
+
+  const displayNotes = useMock
+    ? mockDoctorNotes.map((n) => ({
+        id: n.id,
+        action: n.action,
+        message: n.messageToPatient,
+        createdAt: n.createdAt,
+      }))
+    : (selectedSummary?.reviews ?? []).map((r) => ({
+        id: r.id,
+        action: r.action,
+        message: r.message_to_patient,
+        createdAt: r.created_at,
+      }));
 
   return (
     <div className="space-y-4 pb-8">
@@ -174,19 +375,48 @@ export function DoctorPage() {
             <h1 className="text-base font-bold text-slate-900">
               Doctor Portal{' '}
               <span className="ml-1.5 rounded-full bg-indigo-100 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-800">
-                Simulated Clinician Mode in Demo
+                {useMock ? 'Simulated Clinician Mode (v1 Demo)' : 'Live v2 (PostgreSQL)'}
               </span>
             </h1>
             <p className="text-xs text-slate-500">
-              Live triage queue sorted by highest active severity flag.
+              {useMock
+                ? 'Local demo queue sorted by highest active severity flag.'
+                : 'Linked patients only — verified via QR + 6-digit code.'}
             </p>
           </div>
         </div>
-        {actionFeedback && (
-          <span className="rounded-lg bg-emerald-100 px-3 py-1.5 text-xs font-semibold text-emerald-900">
-            {actionFeedback}
-          </span>
-        )}
+        <div className="flex items-center gap-2">
+          {actionFeedback && (
+            <span
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
+                actionFeedback.error
+                  ? 'bg-red-100 text-red-900'
+                  : 'bg-emerald-100 text-emerald-900'
+              }`}
+            >
+              {actionFeedback.msg}
+            </span>
+          )}
+          {!useMock && (
+            <button
+              type="button"
+              onClick={() => void reloadQueue()}
+              disabled={loadingQueue}
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loadingQueue ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setScanQrOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-slate-800"
+          >
+            <ScanLine className="h-4 w-4" />
+            Scan Patient QR
+          </button>
+        </div>
       </div>
 
       {/* Desktop 2-Column Layout */}
@@ -194,96 +424,134 @@ export function DoctorPage() {
         {/* Patient Queue */}
         <aside className="lg:col-span-4 space-y-2.5">
           <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 px-1">
-            Patient Queue ({queue.length})
+            {useMock
+              ? `Patient Queue (${mockQueue.length})`
+              : `Linked Patients (${linkedPatients.length})`}
           </h2>
-          {queue.map((item) => {
-            const active = item.id === selectedPatientId;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setSelectedPatientId(item.id)}
-                className={`w-full text-left rounded-2xl border p-3.5 transition ${
-                  active
-                    ? 'border-teal-700 bg-teal-50/70 ring-1 ring-teal-700'
-                    : 'border-slate-200 bg-white hover:bg-slate-50'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-sm font-bold text-slate-900">
-                        {item.name}
-                      </span>
-                      <span className="text-xs text-slate-500">({item.age}y)</span>
-                      {item.isLive && (
-                        <span className="rounded bg-teal-700 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                          LIVE
-                        </span>
-                      )}
+
+          {useMock ? (
+            mockQueue.map((item) => {
+              const active = item.id === selectedMockId;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setSelectedMockId(item.id)}
+                  className={`w-full text-left rounded-2xl border p-3.5 transition ${
+                    active
+                      ? 'border-teal-700 bg-teal-50/70 ring-1 ring-teal-700'
+                      : 'border-slate-200 bg-white hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-sm font-bold text-slate-900">{item.name}</span>
+                        {item.isLive && (
+                          <span className="rounded bg-teal-700 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                            LIVE
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-xs text-slate-500">{item.subtitle}</p>
                     </div>
-                    <p className="mt-0.5 text-xs text-slate-500">
-                      {item.conditions.join(' • ')}
-                    </p>
+                    <span
+                      className={`rounded-full border px-2 py-0.5 text-[11px] font-bold shrink-0 ${SEVERITY_STYLE[item.highestSeverity]}`}
+                    >
+                      {item.highestSeverity}
+                    </span>
                   </div>
-                  <span
-                    className={`rounded-full border px-2 py-0.5 text-[11px] font-bold shrink-0 ${
-                      SEVERITY_STYLE[item.highestSeverity]
-                    }`}
-                  >
-                    {item.highestSeverity}
-                  </span>
-                </div>
-              </button>
-            );
-          })}
+                </button>
+              );
+            })
+          ) : linkedPatients.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-5 text-center text-xs text-slate-500 space-y-2">
+              <p className="font-semibold text-slate-700">No linked patients yet</p>
+              <p>Click <strong>Scan Patient QR</strong> to link with a patient using their QR code and 6-digit exchange code.</p>
+            </div>
+          ) : (
+            linkedPatients.map((lp) => {
+              const active = lp.patient_hash === selectedHash;
+              return (
+                <button
+                  key={lp.patient_hash}
+                  type="button"
+                  onClick={() => setSelectedHash(lp.patient_hash)}
+                  className={`w-full text-left rounded-2xl border p-3.5 transition ${
+                    active
+                      ? 'border-teal-700 bg-teal-50/70 ring-1 ring-teal-700'
+                      : 'border-slate-200 bg-white hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-sm font-bold text-slate-900">{lp.full_name}</span>
+                        <span className="rounded bg-teal-700 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                          v2
+                        </span>
+                      </div>
+                      <p className="mt-0.5 font-mono text-[11px] text-slate-500">
+                        {lp.patient_hash} • {lp.flagged_logs_count} flagged
+                      </p>
+                    </div>
+                    <span
+                      className={`rounded-full border px-2 py-0.5 text-[11px] font-bold shrink-0 ${SEVERITY_STYLE[lp.highest_severity]}`}
+                    >
+                      {lp.highest_severity}
+                    </span>
+                  </div>
+                </button>
+              );
+            })
+          )}
         </aside>
 
         {/* Patient Detail Panel */}
         <section className="lg:col-span-8 space-y-4">
-          {isArunSelected ? (
+          {!useMock && loadingSummary ? (
+            <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500 flex flex-col items-center gap-2">
+              <Loader2 className="h-5 w-5 animate-spin text-teal-700" />
+              Loading patient record from PostgreSQL...
+            </div>
+          ) : showDetail ? (
             <>
               {/* Patient Header + Meds */}
               <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
-                    <h2 className="text-lg font-bold text-slate-900">
-                      {patient.name}, {patient.age}
-                    </h2>
-                    <p className="text-xs text-slate-500">
-                      {patient.conditions.join(' • ')} • Emergency Contact:{' '}
-                      {patient.emergencyContactName} ({patient.emergencyContactPhone})
-                    </p>
+                    <h2 className="text-lg font-bold text-slate-900">{displayName}</h2>
+                    <p className="text-xs text-slate-500">{displaySubtitle}</p>
                   </div>
                   <span
-                    className={`rounded-full border px-3 py-1 text-xs font-bold ${
-                      SEVERITY_STYLE[arunHighestSeverity]
-                    }`}
+                    className={`rounded-full border px-3 py-1 text-xs font-bold ${SEVERITY_STYLE[displaySeverity]}`}
                   >
-                    Highest Active Flag: {arunHighestSeverity}
+                    Highest Active Flag: {displaySeverity}
                   </span>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-                  {medicines.map((med) => (
-                    <div
-                      key={med.id}
-                      className="rounded-xl border border-slate-100 bg-slate-50 p-3 text-xs"
-                    >
-                      <div className="flex items-center gap-1.5 font-bold text-slate-900">
-                        <Pill className="h-3.5 w-3.5 text-teal-700" />
-                        {med.name} {med.dosage}
+                  {displayMedicines.length === 0 ? (
+                    <p className="text-xs text-slate-500">No active medicines recorded.</p>
+                  ) : (
+                    displayMedicines.map((med) => (
+                      <div
+                        key={med.id}
+                        className="rounded-xl border border-slate-100 bg-slate-50 p-3 text-xs"
+                      >
+                        <div className="flex items-center gap-1.5 font-bold text-slate-900">
+                          <Pill className="h-3.5 w-3.5 text-teal-700" />
+                          {med.name} {med.dosage}
+                        </div>
+                        <p className="mt-0.5 text-slate-600">{med.schedule}</p>
+                        {med.lastDoseChangeDate && (
+                          <p className="mt-1 font-semibold text-teal-800">
+                            Dose change: {formatShortDate(med.lastDoseChangeDate)}
+                          </p>
+                        )}
                       </div>
-                      <p className="mt-0.5 text-slate-600">
-                        {med.slotLabel} • {med.mealTiming}
-                      </p>
-                      {med.lastDoseChangeDate && (
-                        <p className="mt-1 font-semibold text-teal-800">
-                          Dose change: {formatShortDate(med.lastDoseChangeDate)}
-                        </p>
-                      )}
-                    </div>
-                  ))}
+                    ))
+                  )}
                 </div>
               </div>
 
@@ -295,7 +563,7 @@ export function DoctorPage() {
                   </h3>
                   <button
                     type="button"
-                    onClick={handleRunAiReview}
+                    onClick={() => void handleRunAiReview()}
                     disabled={aiLoading}
                     className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-700 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-indigo-800 disabled:opacity-60"
                   >
@@ -327,8 +595,7 @@ export function DoctorPage() {
                       <strong>Clinical Note:</strong> {aiResult.clinicalNote}
                     </p>
                     <p className="text-xs text-slate-800 bg-white rounded-lg p-2.5 border border-indigo-100">
-                      <strong>Draft Message to Patient:</strong>{' '}
-                      {aiResult.messageToPatient}
+                      <strong>Draft Message to Patient:</strong> {aiResult.messageToPatient}
                     </p>
                     <div className="flex justify-end gap-2">
                       <button
@@ -340,7 +607,7 @@ export function DoctorPage() {
                       </button>
                       <button
                         type="button"
-                        onClick={handleSendAiNote}
+                        onClick={() => void handleSendAiNote()}
                         className="inline-flex items-center gap-1 rounded-lg bg-indigo-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-800"
                       >
                         <Send className="h-3.5 w-3.5" />
@@ -369,12 +636,12 @@ export function DoctorPage() {
                   </button>
                 </div>
 
-                <form onSubmit={handleSendCustomNote} className="flex gap-2 pt-1">
+                <form onSubmit={(e) => void handleSendCustomNote(e)} className="flex gap-2 pt-1">
                   <input
                     type="text"
                     value={customNote}
                     onChange={(e) => setCustomNote(e.target.value)}
-                    placeholder="Send a reassuring note to Arun (no dose changes)..."
+                    placeholder={`Send a reassuring note to ${displayName.split(' ')[0]} (no dose changes)...`}
                     className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-xs focus:border-teal-600 focus:outline-none"
                   />
                   <button
@@ -390,19 +657,17 @@ export function DoctorPage() {
               {/* Flagged Discomforts & Live Timeline */}
               <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                  Flagged Discomforts &amp; Recent Check-Ins ({flaggedLogs.length})
+                  Flagged Discomforts &amp; Recent Check-Ins ({displayLogs.length})
                 </h3>
-                {flaggedLogs.length === 0 ? (
-                  <p className="text-xs text-slate-500">
-                    No discomforts logged yet.
-                  </p>
+                {displayLogs.length === 0 ? (
+                  <p className="text-xs text-slate-500">No discomforts logged yet.</p>
                 ) : (
                   <div className="space-y-2.5">
-                    {flaggedLogs.map((log) => (
+                    {displayLogs.map((log) => (
                       <div
                         key={log.id}
                         className={`rounded-xl border p-3 text-xs ${
-                          log.severity === 'High' && !log.acknowledgedByDoctor
+                          log.severity === 'High' && !log.acknowledged
                             ? 'border-red-300 bg-red-50/70'
                             : 'border-slate-200 bg-slate-50/60'
                         }`}
@@ -410,9 +675,7 @@ export function DoctorPage() {
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
                             <span
-                              className={`rounded-full border px-2 py-0.5 text-[11px] font-bold ${
-                                SEVERITY_STYLE[log.severity]
-                              }`}
+                              className={`rounded-full border px-2 py-0.5 text-[11px] font-bold ${SEVERITY_STYLE[log.severity]}`}
                             >
                               {log.severity}
                             </span>
@@ -428,26 +691,22 @@ export function DoctorPage() {
                                 Repeated Pattern
                               </span>
                             )}
-                            {log.acknowledgedByDoctor && (
+                            {log.acknowledged && (
                               <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
                                 <UserCheck className="h-3.5 w-3.5" />
                                 Acknowledged
                               </span>
                             )}
                           </div>
-                          <span className="text-slate-500">
-                            {formatShortDate(log.date)} • {formatTimestamp(log.loggedAt)}
-                          </span>
+                          <span className="text-slate-500">{log.dateLabel}</span>
                         </div>
                         <p className="mt-1.5 font-semibold text-slate-900">
-                          {log.symptoms.length > 0
-                            ? log.symptoms.join(', ')
-                            : 'Free-text report'}
+                          {log.symptoms.length > 0 ? log.symptoms.join(', ') : 'Free-text report'}
                         </p>
                         <p className="mt-1 text-slate-700">{log.doctorSummary}</p>
-                        {log.emergencyContactAlerted && (
+                        {log.alerted && (
                           <p className="mt-1 text-[11px] font-semibold text-red-700">
-                            Emergency contact ({patient.emergencyContactName}) alerted.
+                            Emergency contact ({mockPatient.emergencyContactName}) alerted.
                           </p>
                         )}
                       </div>
@@ -455,44 +714,40 @@ export function DoctorPage() {
                   </div>
                 )}
 
-                {doctorNotes.length > 0 && (
+                {displayNotes.length > 0 && (
                   <div className="pt-2 border-t border-slate-100 space-y-1.5">
                     <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                      Sent Clinician Notes ({doctorNotes.length})
+                      Sent Clinician Notes ({displayNotes.length})
                     </p>
-                    {doctorNotes.slice(0, 3).map((n) => (
+                    {displayNotes.slice(0, 5).map((n) => (
                       <p key={n.id} className="text-xs text-slate-600">
-                        <strong>[{n.action}]</strong> {n.messageToPatient}
+                        <strong>[{n.action}]</strong> {n.message}
                       </p>
                     ))}
                   </div>
                 )}
               </div>
             </>
-          ) : selectedStaticPatient ? (
+          ) : useMock && selectedStaticMock ? (
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-3">
               <div className="flex items-start justify-between">
                 <div>
                   <h2 className="text-lg font-bold text-slate-900">
-                    {selectedStaticPatient.name}, {selectedStaticPatient.age}
+                    {selectedStaticMock.name}, {selectedStaticMock.age}
                   </h2>
                   <p className="text-xs text-slate-500">
-                    {selectedStaticPatient.conditions.join(' • ')} (Static Demo Context)
+                    {selectedStaticMock.conditions.join(' • ')} (Static Demo Context)
                   </p>
                 </div>
                 <span
-                  className={`rounded-full border px-3 py-1 text-xs font-bold ${
-                    SEVERITY_STYLE[selectedStaticPatient.highestSeverity]
-                  }`}
+                  className={`rounded-full border px-3 py-1 text-xs font-bold ${SEVERITY_STYLE[selectedStaticMock.highestSeverity]}`}
                 >
-                  {selectedStaticPatient.highestSeverity}
+                  {selectedStaticMock.highestSeverity}
                 </span>
               </div>
-              <p className="text-sm text-slate-700">
-                {selectedStaticPatient.flaggedSummary}
-              </p>
+              <p className="text-sm text-slate-700">{selectedStaticMock.flaggedSummary}</p>
               <div className="flex flex-wrap gap-2">
-                {selectedStaticPatient.activeMedicines.map((m) => (
+                {selectedStaticMock.activeMedicines.map((m) => (
                   <span
                     key={m.name}
                     className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700"
@@ -502,9 +757,27 @@ export function DoctorPage() {
                 ))}
               </div>
             </div>
-          ) : null}
+          ) : (
+            <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-xs text-slate-500">
+              Select a linked patient on the left or scan a patient QR code to view their record.
+            </div>
+          )}
         </section>
       </div>
+
+      {scanQrOpen && (
+        <Suspense fallback={null}>
+          <ScanPatientQrModal
+            open={scanQrOpen}
+            onClose={() => setScanQrOpen(false)}
+            onLinked={(result) => {
+              showToast(`Linked ${result.patient_name} (${result.patient_hash})`);
+              setSelectedHash(result.patient_hash);
+              void reloadQueue();
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

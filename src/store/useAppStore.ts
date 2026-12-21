@@ -309,6 +309,7 @@ interface AppState {
     id: string,
     updates: Partial<Pick<Medicine, 'name' | 'dosage' | 'time' | 'mealTiming' | 'slotLabel'>>,
   ) => void;
+  removeMedicine: (id: string) => void;
   logDoseChange: (medicineId: string, newDosage: string, date: string, note?: string) => void;
   addDoctorNote: (note: Omit<DoctorNote, 'id' | 'createdAt'>) => void;
   acknowledgeAllFlags: () => void;
@@ -420,6 +421,12 @@ export const useAppStore = create<AppState>()(
                 }
               : m,
           ),
+        }));
+      },
+
+      removeMedicine: (id) => {
+        set((state) => ({
+          medicines: state.medicines.filter((m) => m.id !== id),
         }));
       },
 

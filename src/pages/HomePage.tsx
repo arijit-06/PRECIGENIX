@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
+  Bell,
   BellRing,
   Check,
   CheckCircle2,
@@ -7,12 +8,20 @@ import {
   HeartPulse,
   MessageSquareText,
   Pill,
+  QrCode,
   Sparkles,
   Stethoscope,
   X,
 } from 'lucide-react';
 import { CheckInModal } from '../components/CheckInModal';
 import { EmergencyModal } from '../components/EmergencyModal';
+import { LinkDoctorQrModal } from '../components/LinkDoctorQrModal';
+import { useDoseReminders } from '../hooks/useDoseReminders';
+import {
+  fetchPatientNotesApi,
+  getApiConfig,
+  recordAdherenceApi,
+} from '../services/api';
 import { getTodayIsoDate, useAppStore } from '../store/useAppStore';
 import type { AdherenceLog } from '../types';
 import { formatShortDate, formatTime12h, formatTimestamp } from '../utils/dateFormat';
@@ -27,6 +36,7 @@ export function HomePage() {
   const markNoteRead = useAppStore((s) => s.markNoteRead);
 
   const [checkInOpen, setCheckInOpen] = useState(false);
+  const [linkQrOpen, setLinkQrOpen] = useState(false);
   const [checkInContextMed, setCheckInContextMed] = useState<string | undefined>();
   const [demoReminderStage, setDemoReminderStage] = useState<null | '30min' | '5min'>(null);
   const [backfillLog, setBackfillLog] = useState<AdherenceLog | null>(null);
@@ -73,11 +83,46 @@ export function HomePage() {
       ? new Date().toISOString()
       : consumed.toISOString();
     backfillMissedDose(backfillLog.id, 'backfilled', iso);
+    void recordAdherenceApi({
+      medicine_name: backfillLog.medicineName,
+      dosage: backfillLog.dosage,
+      status: 'backfilled',
+      consumed_at: iso,
+    });
     setBackfillLog(null);
     setBackfillError(null);
   };
 
   const today = getTodayIsoDate();
+  const { useMock } = getApiConfig();
+  const [serverNotes, setServerNotes] = useState<
+    { id: string; action: string; messageToPatient: string; createdAt: string }[]
+  >([]);
+
+  const refreshServerNotes = () => {
+    if (useMock) return;
+    fetchPatientNotesApi()
+      .then((notes) => setServerNotes(notes))
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    if (useMock) return;
+    let active = true;
+    const load = () => {
+      fetchPatientNotesApi()
+        .then((notes) => {
+          if (active) setServerNotes(notes);
+        })
+        .catch(() => {});
+    };
+    load();
+    const id = window.setInterval(load, 30_000);
+    return () => {
+      active = false;
+      window.clearInterval(id);
+    };
+  }, [useMock]);
 
   const missedLogs = useMemo(
     () => adherenceLogs.filter((l) => l.status === 'missed'),
@@ -104,8 +149,20 @@ export function HomePage() {
     [sortedMedicines, takenTodayMap],
   );
 
+  const takenIdSet = useMemo(() => new Set(takenTodayMap.keys()), [takenTodayMap]);
+  const { supported: notifSupported, notifEnabled, requestPermission } =
+    useDoseReminders(medicines, takenIdSet);
+
   const handleMarkTaken = (medicineId: string, label: string) => {
-    markDoseTaken(medicineId);
+    const log = markDoseTaken(medicineId);
+    if (log) {
+      void recordAdherenceApi({
+        medicine_name: log.medicineName,
+        dosage: log.dosage,
+        status: 'taken',
+        consumed_at: log.loggedAt,
+      });
+    }
     setDemoReminderStage(null);
     setCheckInContextMed(label);
     setCheckInOpen(true);
@@ -157,21 +214,42 @@ export function HomePage() {
               {patient.conditions.join(' • ')}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              setCheckInContextMed(undefined);
-              setCheckInOpen(true);
-            }}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-3 py-2 text-xs font-semibold text-white backdrop-blur-xs hover:bg-white/25 transition shrink-0"
-          >
-            <HeartPulse className="h-4 w-4" />
-            How I Feel
-          </button>
+          <div className="flex flex-col gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setCheckInContextMed(undefined);
+                setCheckInOpen(true);
+              }}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-white/15 px-3 py-2 text-xs font-semibold text-white backdrop-blur-xs hover:bg-white/25 transition"
+            >
+              <HeartPulse className="h-4 w-4" />
+              How I Feel
+            </button>
+            <button
+              type="button"
+              onClick={() => setLinkQrOpen(true)}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-teal-900/50 border border-teal-300/30 px-3 py-1.5 text-[11px] font-semibold text-teal-50 hover:bg-teal-900/70 transition"
+            >
+              <QrCode className="h-3.5 w-3.5" />
+              Link Doctor (QR)
+            </button>
+          </div>
         </div>
 
-        <div className="mt-3 flex items-center justify-between gap-2 rounded-xl bg-teal-900/40 px-3 py-2 text-[11px] text-teal-100">
-          <span>Demo helper for presentations:</span>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-teal-900/40 px-3 py-2 text-[11px] text-teal-100">
+          {notifSupported && !notifEnabled ? (
+            <button
+              type="button"
+              onClick={() => void requestPermission()}
+              className="inline-flex items-center gap-1 font-semibold text-teal-50 hover:underline"
+            >
+              <Bell className="h-3.5 w-3.5" />
+              Enable Alerts
+            </button>
+          ) : (
+            <span>Demo helper:</span>
+          )}
           <button
             type="button"
             onClick={handleTriggerDemoReminder}
@@ -232,10 +310,42 @@ export function HomePage() {
         </section>
       )}
 
-      {/* Doctor Notes from Clinician Tab */}
-      {doctorNotes.length > 0 && (
+      {/* Doctor Notes from Clinician Tab (v2 Postgres only when USE_MOCK=false) */}
+      {(useMock ? doctorNotes.length > 0 : serverNotes.length > 0) && (
         <section className="space-y-2">
-          {doctorNotes.slice(0, 2).map((note) => (
+          {!useMock && (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={refreshServerNotes}
+                className="text-[11px] font-semibold text-teal-700 hover:underline"
+              >
+                Refresh notes
+              </button>
+            </div>
+          )}
+          {!useMock && serverNotes.slice(0, 3).map((note) => (
+            <div
+              key={`srv-${note.id}`}
+              className={`rounded-2xl border p-4 shadow-xs ${
+                note.action === 'Request Earlier Visit'
+                  ? 'border-amber-300 bg-amber-50'
+                  : 'border-teal-200 bg-teal-50'
+              }`}
+            >
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-teal-800">
+                <Stethoscope className="h-4 w-4" />
+                Doctor Note (Live) • {note.action}
+              </div>
+              <p className="mt-1.5 text-sm text-slate-800 leading-relaxed">
+                {note.messageToPatient}
+              </p>
+              <p className="mt-1 text-[11px] text-slate-500">
+                Received at {formatTimestamp(note.createdAt)}
+              </p>
+            </div>
+          ))}
+          {useMock && doctorNotes.slice(0, 2).map((note) => (
             <div
               key={note.id}
               className={`rounded-2xl border p-4 shadow-xs ${
@@ -566,6 +676,11 @@ export function HomePage() {
         onClose={() =>
           setEmergencyState({ open: false, logId: null, summary: '' })
         }
+      />
+
+      <LinkDoctorQrModal
+        open={linkQrOpen}
+        onClose={() => setLinkQrOpen(false)}
       />
     </div>
   );

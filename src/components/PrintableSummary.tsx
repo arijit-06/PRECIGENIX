@@ -1,6 +1,7 @@
 import { forwardRef } from 'react';
 import type {
   AdherenceLog,
+  DoctorNote,
   Medicine,
   PatientProfile,
   SymptomLog,
@@ -12,13 +13,14 @@ interface PrintableSummaryProps {
   medicines: Medicine[];
   adherenceLogs: AdherenceLog[];
   symptomLogs: SymptomLog[];
+  doctorNotes?: DoctorNote[];
   patternCallout: string | null;
   generatedDate: string;
 }
 
 export const PrintableSummary = forwardRef<HTMLDivElement, PrintableSummaryProps>(
   function PrintableSummary(
-    { patient, medicines, adherenceLogs, symptomLogs, patternCallout, generatedDate },
+    { patient, medicines, adherenceLogs, symptomLogs, doctorNotes = [], patternCallout, generatedDate },
     ref,
   ) {
     const takenCount = adherenceLogs.filter(
@@ -31,6 +33,7 @@ export const PrintableSummary = forwardRef<HTMLDivElement, PrintableSummaryProps
     const adherencePct =
       totalDoses > 0 ? Math.round((takenCount / totalDoses) * 100) : 100;
 
+    const feelingFineCount = symptomLogs.filter((s) => s.feelingFine).length;
     const discomfortLogs = symptomLogs.filter((s) => !s.feelingFine);
 
     return (
@@ -110,9 +113,22 @@ export const PrintableSummary = forwardRef<HTMLDivElement, PrintableSummaryProps
             {adherencePct}% ({takenCount} taken / {totalDoses} scheduled)
           </div>
           <div className="text-slate-600">
-            Missed/Skipped: {missedCount}
+            Missed/Skipped: {missedCount} • &ldquo;Feeling Fine&rdquo; Check-Ins: {feelingFineCount}
           </div>
         </div>
+
+        {doctorNotes.length > 0 && (
+          <div className="mt-4">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700 border-b border-slate-300 pb-1 mb-2">
+              Clinician Notes &amp; Decisions
+            </h2>
+            {doctorNotes.slice(0, 3).map((n) => (
+              <p key={n.id} className="mb-1">
+                <strong>[{n.action}]</strong> {n.messageToPatient}
+              </p>
+            ))}
+          </div>
+        )}
 
         {/* Symptom & Discomfort Log */}
         <div className="mt-4">

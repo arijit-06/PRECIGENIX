@@ -1,14 +1,22 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
   CalendarClock,
   Home,
+  LogIn,
+  LogOut,
   Pill,
   Settings,
+  Shield,
   Stethoscope,
   User,
 } from 'lucide-react';
+import {
+  AUTH_EXPIRED_EVENT,
+  clearAuthSession,
+  getAuthUser,
+} from '../services/api';
 import { getHighestActiveSeverity, useAppStore } from '../store/useAppStore';
 import { DevSettingsModal } from './DevSettingsModal';
 
@@ -16,10 +24,23 @@ export function Layout() {
   const location = useLocation();
   const navigate = useNavigate();
   const isDoctorMode = location.pathname.startsWith('/doctor');
+  const isWideMode = isDoctorMode || location.pathname.startsWith('/admin');
   const [devOpen, setDevOpen] = useState(false);
 
+  const authUser = getAuthUser();
   const symptomLogs = useAppStore((s) => s.symptomLogs);
   const highestSeverity = getHighestActiveSeverity(symptomLogs);
+
+  useEffect(() => {
+    const onAuthExpired = () => navigate('/login', { replace: true });
+    window.addEventListener(AUTH_EXPIRED_EVENT, onAuthExpired);
+    return () => window.removeEventListener(AUTH_EXPIRED_EVENT, onAuthExpired);
+  }, [navigate]);
+
+  const handleLogout = () => {
+    clearAuthSession();
+    navigate('/login');
+  };
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
@@ -27,7 +48,7 @@ export function Layout() {
       <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
         <div
           className={`mx-auto flex items-center justify-between px-4 py-2.5 ${
-            isDoctorMode ? 'max-w-6xl' : 'max-w-md'
+            isWideMode ? 'max-w-6xl' : 'max-w-md'
           }`}
         >
           <div className="flex items-center gap-2">
@@ -83,6 +104,36 @@ export function Layout() {
 
             <button
               type="button"
+              onClick={() => navigate('/admin')}
+              aria-label="Open Admin Console"
+              title="Admin Console"
+              className="rounded-xl p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+            >
+              <Shield className="h-4 w-4" />
+            </button>
+            {authUser ? (
+              <button
+                type="button"
+                onClick={handleLogout}
+                aria-label="Sign Out"
+                title={`Sign out (${authUser.username})`}
+                className="rounded-xl p-1.5 text-slate-500 hover:bg-slate-100 hover:text-rose-700"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => navigate('/login')}
+                aria-label="Sign In"
+                title="Sign In"
+                className="rounded-xl p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+              >
+                <LogIn className="h-4 w-4" />
+              </button>
+            )}
+            <button
+              type="button"
               onClick={() => setDevOpen(true)}
               aria-label="Open Dev Settings"
               title="Dev Settings"
@@ -97,14 +148,14 @@ export function Layout() {
       {/* Main Content */}
       <main
         className={`flex-1 w-full mx-auto px-4 pt-4 ${
-          isDoctorMode ? 'max-w-6xl' : 'max-w-md pb-20'
+          isWideMode ? 'max-w-6xl' : 'max-w-md pb-20'
         }`}
       >
         <Outlet />
       </main>
 
       {/* Patient Bottom Navigation */}
-      {!isDoctorMode && (
+      {!isWideMode && !location.pathname.startsWith('/login') && (
         <nav
           aria-label="Patient Navigation"
           className="no-print fixed bottom-0 inset-x-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur-xs"
