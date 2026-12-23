@@ -69,6 +69,16 @@ app.add_middleware(
 )
 
 
+@app.get("/", tags=["health"])
+def root():
+    return {
+        "app": "Between Visits v2 API",
+        "status": "ok",
+        "health": "/api/health",
+        "docs": "/docs",
+    }
+
+
 @app.get("/api/health", tags=["health"])
 def health_check(db: Session = Depends(get_db)):
     try:

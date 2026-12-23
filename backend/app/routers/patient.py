@@ -5,8 +5,11 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from pydantic import BaseModel, Field
+
 from app.database import get_db
 from app.models import (
+    DoctorPatientLink,
     DoctorReview,
     DoseChange,
     Medicine,
@@ -24,7 +27,7 @@ from app.schemas import (
     MedicineUpdate,
     PatientMedicineOut,
 )
-from app.security import require_role
+from app.security import hash_password, require_role, verify_password
 from app.services.audit import log_audit_event
 
 router = APIRouter(prefix="/api", tags=["patient"])
@@ -376,3 +379,88 @@ def get_patient_own_summary(
             for r in reviews
         ],
     }
+
+
+class PatientProfileUpdate(BaseModel):
+    full_name: str | None = Field(default=None, min_length=2, max_length=120)
+    emergency_contact_phone: str | None = Field(default=None, max_length=32)
+    current_password: str | None = None
+    new_password: str | None = Field(default=None, min_length=6, max_length=128)
+
+
+@router.get("/patient/profile")
+def get_patient_profile(
+    patient: User = Depends(require_role([UserRole.patient])),
+):
+    return {
+        "id": str(patient.id),
+        "username": patient.username,
+        "full_name": patient.full_name,
+        "patient_hash": patient.patient_hash,
+        "emergency_contact_phone": patient.emergency_contact_phone,
+        "created_at": patient.created_at.isoformat(),
+    }
+
+
+@router.patch("/patient/profile")
+def update_patient_profile(
+    payload: PatientProfileUpdate,
+    patient: User = Depends(require_role([UserRole.patient])),
+    db: Session = Depends(get_db),
+):
+    if payload.full_name is not None:
+        patient.full_name = payload.full_name.strip()
+    if payload.emergency_contact_phone is not None:
+        patient.emergency_contact_phone = payload.emergency_contact_phone.strip() or None
+    if payload.new_password:
+        if not payload.current_password or not verify_password(
+            payload.current_password, patient.password_hash
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Current password is incorrect.",
+            )
+        patient.password_hash = hash_password(payload.new_password)
+
+    log_audit_event(
+        db,
+        actor_id=patient.id,
+        actor_role=patient.role.value,
+        action="patient.profile_updated",
+        target_patient_hash=patient.patient_hash,
+        metadata={"password_changed": bool(payload.new_password)},
+    )
+    db.commit()
+    return {
+        "id": str(patient.id),
+        "username": patient.username,
+        "full_name": patient.full_name,
+        "patient_hash": patient.patient_hash,
+        "emergency_contact_phone": patient.emergency_contact_phone,
+    }
+
+
+@router.get("/patient/doctors")
+def list_patient_linked_doctors(
+    patient: User = Depends(require_role([UserRole.patient])),
+    db: Session = Depends(get_db),
+):
+    links = db.scalars(
+        select(DoctorPatientLink)
+        .where(DoctorPatientLink.patient_id == patient.id)
+        .order_by(DoctorPatientLink.linked_at.desc())
+    ).all()
+    results = []
+    for link in links:
+        doc = db.get(User, link.doctor_id)
+        if doc is None:
+            continue
+        results.append(
+            {
+                "doctor_id": str(doc.id),
+                "full_name": doc.full_name,
+                "username": doc.username,
+                "linked_at": link.linked_at.isoformat(),
+            }
+        )
+    return results

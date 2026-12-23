@@ -19,22 +19,27 @@ import { LinkDoctorQrModal } from '../components/LinkDoctorQrModal';
 import { useDoseReminders } from '../hooks/useDoseReminders';
 import {
   fetchPatientNotesApi,
+  fetchPatientSummaryApi,
   getApiConfig,
   getAuthUser,
   recordAdherenceApi,
+  type PatientSummaryResponse,
 } from '../services/api';
 import { getTodayIsoDate, useAppStore } from '../store/useAppStore';
-import type { AdherenceLog } from '../types';
+import type { AdherenceLog, MealTiming, Medicine } from '../types';
 import { formatShortDate, formatTime12h, formatTimestamp } from '../utils/dateFormat';
 
 export function HomePage() {
   const patient = useAppStore((s) => s.patient);
-  const medicines = useAppStore((s) => s.medicines);
+  const storeMedicines = useAppStore((s) => s.medicines);
   const adherenceLogs = useAppStore((s) => s.adherenceLogs);
   const doctorNotes = useAppStore((s) => s.doctorNotes);
   const markDoseTaken = useAppStore((s) => s.markDoseTaken);
   const backfillMissedDose = useAppStore((s) => s.backfillMissedDose);
   const markNoteRead = useAppStore((s) => s.markNoteRead);
+
+  const [serverSummary, setServerSummary] = useState<PatientSummaryResponse | null>(null);
+  const [serverTakenIds, setServerTakenIds] = useState<Record<string, string>>({});
 
   const [checkInOpen, setCheckInOpen] = useState(false);
   const [linkQrOpen, setLinkQrOpen] = useState(false);
@@ -116,6 +121,24 @@ export function HomePage() {
           if (active) setServerNotes(notes);
         })
         .catch(() => {});
+      fetchPatientSummaryApi()
+        .then((sum) => {
+          if (!active) return;
+          setServerSummary(sum);
+          const takenMap: Record<string, string> = {};
+          const todayPrefix = getTodayIsoDate();
+          for (const log of sum.symptom_logs) {
+            if (log.log_type === 'taken' && log.created_at.startsWith(todayPrefix)) {
+              for (const m of sum.medicines) {
+                if (log.doctor_summary.includes(`${m.name} ${m.dosage}`)) {
+                  takenMap[m.id] = log.created_at;
+                }
+              }
+            }
+          }
+          setServerTakenIds(takenMap);
+        })
+        .catch(() => {});
     };
     load();
     const id = window.setInterval(load, 30_000);
@@ -125,20 +148,45 @@ export function HomePage() {
     };
   }, [useMock]);
 
+  const medicines = useMemo<Medicine[]>(() => {
+    if (useMock || !serverSummary) return storeMedicines;
+    return serverSummary.medicines.map((m) => {
+      const hour = Number.parseInt(m.schedule_time.split(':')[0] ?? '8', 10);
+      const slotLabel: Medicine['slotLabel'] =
+        hour < 12 ? 'Morning' : hour < 17 ? 'Afternoon' : hour < 20 ? 'Evening' : 'Night';
+      return {
+        id: m.id,
+        name: m.name,
+        dosage: m.dosage,
+        time: m.schedule_time,
+        slotLabel,
+        mealTiming: m.meal_timing as MealTiming,
+        lastDoseChangeDate: m.last_dose_change_date ?? undefined,
+        doseChanges: [],
+      };
+    });
+  }, [useMock, serverSummary, storeMedicines]);
+
   const missedLogs = useMemo(
-    () => adherenceLogs.filter((l) => l.status === 'missed'),
-    [adherenceLogs],
+    () => (useMock ? adherenceLogs.filter((l) => l.status === 'missed') : []),
+    [useMock, adherenceLogs],
   );
 
   const takenTodayMap = useMemo(() => {
     const map = new Map<string, string>();
+    if (!useMock) {
+      for (const [k, v] of Object.entries(serverTakenIds)) {
+        map.set(k, v);
+      }
+      return map;
+    }
     for (const log of adherenceLogs) {
       if (log.date === today && log.status === 'taken') {
         map.set(log.medicineId, log.loggedAt);
       }
     }
     return map;
-  }, [adherenceLogs, today]);
+  }, [useMock, serverTakenIds, adherenceLogs, today]);
 
   const sortedMedicines = useMemo(
     () => [...medicines].sort((a, b) => a.time.localeCompare(b.time)),
@@ -155,14 +203,20 @@ export function HomePage() {
     useDoseReminders(medicines, takenIdSet);
 
   const handleMarkTaken = (medicineId: string, label: string) => {
-    const log = markDoseTaken(medicineId);
-    if (log) {
-      void recordAdherenceApi({
-        medicine_name: log.medicineName,
-        dosage: log.dosage,
-        status: 'taken',
-        consumed_at: log.loggedAt,
-      });
+    if (useMock) {
+      markDoseTaken(medicineId);
+    } else {
+      const med = medicines.find((m) => m.id === medicineId);
+      const nowIso = new Date().toISOString();
+      setServerTakenIds((prev) => ({ ...prev, [medicineId]: nowIso }));
+      if (med) {
+        void recordAdherenceApi({
+          medicine_name: med.name,
+          dosage: med.dosage,
+          status: 'taken',
+          consumed_at: nowIso,
+        });
+      }
     }
     setDemoReminderStage(null);
     setCheckInContextMed(label);

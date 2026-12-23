@@ -300,3 +300,38 @@ def revoke_link(
     )
     db.commit()
     return {"status": "revoked", "removed": len(links)}
+
+
+@router.delete("/doctor/{doctor_id}", status_code=status.HTTP_200_OK)
+def revoke_specific_doctor_link(
+    doctor_id: str,
+    patient: User = Depends(require_role([UserRole.patient])),
+    db: Session = Depends(get_db),
+):
+    import uuid as _uuid
+
+    try:
+        doc_uuid = _uuid.UUID(doctor_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid doctor_id.") from exc
+
+    link = db.scalar(
+        select(DoctorPatientLink).where(
+            DoctorPatientLink.patient_id == patient.id,
+            DoctorPatientLink.doctor_id == doc_uuid,
+        )
+    )
+    if link is None:
+        raise HTTPException(status_code=404, detail="Doctor link not found.")
+
+    db.delete(link)
+    log_audit_event(
+        db,
+        actor_id=patient.id,
+        actor_role=patient.role.value,
+        action="links.doctor_revoked",
+        target_patient_hash=patient.patient_hash,
+        metadata={"doctor_id": doctor_id},
+    )
+    db.commit()
+    return {"status": "revoked", "doctor_id": doctor_id}

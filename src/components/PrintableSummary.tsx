@@ -7,6 +7,7 @@ import type {
   SymptomLog,
 } from '../types';
 import { formatShortDate, formatTime12h } from '../utils/dateFormat';
+import { SeveritySparkline } from './SeveritySparkline';
 
 interface PrintableSummaryProps {
   patient: PatientProfile;
@@ -129,6 +130,10 @@ export const PrintableSummary = forwardRef<HTMLDivElement, PrintableSummaryProps
             ))}
           </div>
         )}
+
+        <div className="mt-4">
+          <SeveritySparkline logs={symptomLogs} />
+        </div>
 
         {/* Symptom & Discomfort Log */}
         <div className="mt-4">

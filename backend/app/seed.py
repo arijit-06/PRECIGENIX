@@ -185,6 +185,28 @@ def seed_database(db: Session) -> None:
 
 
 if __name__ == "__main__":
+    import sys
+
     with SessionLocal() as session:
+        if "--reset" in sys.argv:
+            from sqlalchemy import delete
+            from app.models import (
+                AuditLog,
+                DoctorPatientLink,
+                DoctorReview,
+                LinkToken,
+            )
+
+            session.execute(delete(AuditLog))
+            session.execute(delete(DoctorReview))
+            session.execute(delete(SymptomLog))
+            session.execute(delete(DoseChange))
+            session.execute(delete(Medicine))
+            session.execute(delete(LinkToken))
+            session.execute(delete(DoctorPatientLink))
+            session.execute(delete(User))
+            session.commit()
+            print("Cleared existing demo data.")
+
         seed_database(session)
         print("Seed completed successfully.")

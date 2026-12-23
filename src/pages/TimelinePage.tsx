@@ -10,6 +10,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { PrintableSummary } from '../components/PrintableSummary';
+import { SeveritySparkline } from '../components/SeveritySparkline';
 import {
   fetchPatientSummaryApi,
   getApiConfig,
@@ -247,6 +248,9 @@ export function TimelinePage() {
           </div>
         </div>
       )}
+
+      {/* Symptom Severity Sparkline */}
+      <SeveritySparkline logs={symptomLogs} />
 
       {/* Chronological Vertical Timeline */}
       <div className="relative pl-5 space-y-3 before:absolute before:left-2 before:top-2 before:bottom-2 before:w-0.5 before:bg-slate-200">

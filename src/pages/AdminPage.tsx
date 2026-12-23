@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Activity,
+  Download,
   FileText,
   RefreshCw,
   RotateCcw,
@@ -14,6 +15,7 @@ import {
   fetchAdminUsers,
   getApiConfig,
   setApiConfig,
+  toggleAdminUserStatusApi,
   type AuditLogEntry,
   type AuthUser,
 } from '../services/api';
@@ -40,7 +42,7 @@ export function AdminPage() {
     try {
       const [u, l] = await Promise.all([
         fetchAdminUsers(),
-        fetchAdminAuditLogs(),
+        fetchAdminAuditLogs(100, 0),
       ]);
       setUsers(u);
       setAuditLogs(l);
@@ -58,7 +60,7 @@ export function AdminPage() {
 
   useEffect(() => {
     let active = true;
-    Promise.all([fetchAdminUsers(), fetchAdminAuditLogs()])
+    Promise.all([fetchAdminUsers(), fetchAdminAuditLogs(100, 0)])
       .then(([u, l]) => {
         if (!active) return;
         setUsers(u);
@@ -113,6 +115,50 @@ export function AdminPage() {
     }
   };
 
+  const handleToggleUserStatus = async (u: AuthUser) => {
+    try {
+      const updated = await toggleAdminUserStatusApi(u.id, !u.is_active);
+      setUsers((prev) => prev.map((row) => (row.id === updated.id ? updated : row)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update user status.');
+    }
+  };
+
+  const handleLoadMoreLogs = async () => {
+    try {
+      const more = await fetchAdminAuditLogs(100, auditLogs.length);
+      if (more.length === 0) return;
+      setAuditLogs((prev) => [...prev, ...more]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load more logs.');
+    }
+  };
+
+  const handleExportCsv = () => {
+    const header = ['timestamp', 'action', 'actor_role', 'target_patient_hash', 'metadata'];
+    const escape = (v: string) => `"${v.replace(/"/g, '""')}"`;
+    const rows = filteredLogs.map((l) =>
+      [
+        l.created_at,
+        l.action,
+        l.actor_role,
+        l.target_patient_hash ?? '',
+        JSON.stringify(l.metadata ?? {}),
+      ]
+        .map(escape)
+        .join(','),
+    );
+    const blob = new Blob([[header.join(','), ...rows].join('\n')], {
+      type: 'text/csv;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `between-visits-audit-logs-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="space-y-4 pb-8">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-xs">
@@ -121,9 +167,7 @@ export function AdminPage() {
             <Shield className="h-5 w-5" />
           </div>
           <div>
-            <h1 className="text-base font-bold text-slate-900">
-              Admin Console
-            </h1>
+            <h1 className="text-base font-bold text-slate-900">Admin Console</h1>
             <p className="text-xs text-slate-500">
               Users, roles, audit logs, and v2 tunnel configuration.
             </p>
@@ -246,10 +290,23 @@ export function AdminPage() {
                   <td className="py-2 pr-3 font-mono text-[11px] text-teal-800">
                     {u.patient_hash ?? '—'}
                   </td>
-                  <td className="py-2">
-                    <span className="text-emerald-700 font-semibold">
+                  <td className="py-2 flex items-center gap-2">
+                    <span
+                      className={`font-semibold ${
+                        u.is_active ? 'text-emerald-700' : 'text-rose-700'
+                      }`}
+                    >
                       {u.is_active ? 'Active' : 'Inactive'}
                     </span>
+                    {!useMock && (
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleUserStatus(u)}
+                        className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-700 hover:bg-slate-100"
+                      >
+                        {u.is_active ? 'Deactivate' : 'Activate'}
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -284,53 +341,72 @@ export function AdminPage() {
               <option value="admin">admin</option>
               <option value="anonymous">anonymous</option>
             </select>
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              CSV
+            </button>
           </div>
         </div>
         {!loaded ? (
           <p className="text-xs text-slate-500 py-4 text-center">Loading audit logs...</p>
         ) : (
-        <div className="space-y-2 max-h-80 overflow-y-auto">
-          {filteredLogs.map((log) => {
-            const usedLlm = log.metadata?.used_llm;
-            return (
-              <div
-                key={log.id}
-                className="rounded-xl border border-slate-100 bg-slate-50 px-3 py-2 text-xs space-y-1"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-mono font-bold text-slate-900">{log.action}</span>
-                    <span className="text-slate-500">({log.actor_role})</span>
-                    {log.target_patient_hash && (
-                      <span className="font-mono text-[11px] text-teal-800">
-                        target: {log.target_patient_hash}
-                      </span>
-                    )}
-                    {typeof usedLlm === 'boolean' && (
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                          usedLlm
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-amber-100 text-amber-800'
-                        }`}
-                      >
-                        {usedLlm ? 'LLM: LIVE' : 'LLM: FALLBACK'}
-                      </span>
-                    )}
+          <div className="space-y-2 max-h-80 overflow-y-auto">
+            {filteredLogs.map((log) => {
+              const usedLlm = log.metadata?.used_llm;
+              return (
+                <div
+                  key={log.id}
+                  className="rounded-xl border border-slate-100 bg-slate-50 px-3 py-2 text-xs space-y-1"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono font-bold text-slate-900">{log.action}</span>
+                      <span className="text-slate-500">({log.actor_role})</span>
+                      {log.target_patient_hash && (
+                        <span className="font-mono text-[11px] text-teal-800">
+                          target: {log.target_patient_hash}
+                        </span>
+                      )}
+                      {typeof usedLlm === 'boolean' && (
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            usedLlm
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {usedLlm ? 'LLM: LIVE' : 'LLM: FALLBACK'}
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[11px] text-slate-400">
+                      {new Date(log.created_at).toLocaleString('en-IN')}
+                    </span>
                   </div>
-                  <span className="text-[11px] text-slate-400">
-                    {new Date(log.created_at).toLocaleString('en-IN')}
-                  </span>
+                  {log.metadata && Object.keys(log.metadata).length > 0 && (
+                    <p className="font-mono text-[10px] text-slate-500 break-all">
+                      {JSON.stringify(log.metadata)}
+                    </p>
+                  )}
                 </div>
-                {log.metadata && Object.keys(log.metadata).length > 0 && (
-                  <p className="font-mono text-[10px] text-slate-500 break-all">
-                    {JSON.stringify(log.metadata)}
-                  </p>
-                )}
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        )}
+        {!useMock && auditLogs.length >= 100 && (
+          <div className="pt-1 text-center">
+            <button
+              type="button"
+              onClick={() => void handleLoadMoreLogs()}
+              className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+            >
+              Load More Logs
+            </button>
+          </div>
         )}
       </section>
     </div>

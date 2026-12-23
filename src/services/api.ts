@@ -6,8 +6,14 @@ import type {
   TriageResponse,
 } from '../types';
 
-export const USE_MOCK = true;
-export const API_BASE_URL = 'http://localhost:8000';
+const ENV_USE_MOCK = import.meta.env.VITE_USE_MOCK;
+export const USE_MOCK =
+  typeof ENV_USE_MOCK === 'string'
+    ? ENV_USE_MOCK.toLowerCase() !== 'false'
+    : true;
+export const API_BASE_URL = (
+  import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000'
+).replace(/\/+$/, '');
 
 const CONFIG_STORAGE_KEY = 'bv_api_config';
 const AUTH_TOKEN_KEY = 'bv_auth_token';
@@ -536,12 +542,16 @@ export async function fetchAdminUsers(): Promise<AuthUser[]> {
   ];
 }
 
-export async function fetchAdminAuditLogs(): Promise<AuditLogEntry[]> {
+export async function fetchAdminAuditLogs(
+  limit = 100,
+  offset = 0,
+): Promise<AuditLogEntry[]> {
   const { useMock, apiBaseUrl } = getApiConfig();
   if (!useMock) {
-    const res = await apiFetch(`${apiBaseUrl}/api/admin/audit-logs`, {
-      headers: buildAuthHeaders(),
-    });
+    const res = await apiFetch(
+      `${apiBaseUrl}/api/admin/audit-logs?limit=${limit}&offset=${offset}`,
+      { headers: buildAuthHeaders() },
+    );
     if (!res.ok) {
       throw new Error(`Failed to fetch audit logs (${res.status})`);
     }
@@ -875,4 +885,88 @@ export async function revokeLinkApi(patientHash: string): Promise<{ removed: num
     throw new Error(err.detail || `Failed to revoke link (${res.status})`);
   }
   return (await res.json()) as { removed: number };
+}
+
+export async function toggleAdminUserStatusApi(
+  userId: string,
+  isActive: boolean,
+): Promise<AuthUser> {
+  const { useMock, apiBaseUrl } = getApiConfig();
+  if (useMock) {
+    throw new Error('User management requires v2 backend (USE_MOCK=false).');
+  }
+  const res = await apiFetch(
+    `${apiBaseUrl}/api/admin/users/${encodeURIComponent(userId)}/status`,
+    {
+      method: 'PATCH',
+      headers: buildAuthHeaders(),
+      body: JSON.stringify({ is_active: isActive }),
+    },
+  );
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { detail?: string };
+    throw new Error(err.detail || `Failed to update user (${res.status})`);
+  }
+  return (await res.json()) as AuthUser;
+}
+
+export interface PatientProfileData {
+  id: string;
+  username: string;
+  full_name: string;
+  patient_hash: string | null;
+  emergency_contact_phone: string | null;
+}
+
+export interface PatientLinkedDoctor {
+  doctor_id: string;
+  full_name: string;
+  username: string;
+  linked_at: string;
+}
+
+export async function fetchPatientProfileApi(): Promise<PatientProfileData> {
+  const { apiBaseUrl } = getApiConfig();
+  const res = await apiFetch(`${apiBaseUrl}/api/patient/profile`, {
+    headers: buildAuthHeaders(),
+  });
+  if (!res.ok) throw new Error(`Failed to load profile (${res.status})`);
+  return (await res.json()) as PatientProfileData;
+}
+
+export async function updatePatientProfileApi(payload: {
+  full_name?: string;
+  emergency_contact_phone?: string;
+  current_password?: string;
+  new_password?: string;
+}): Promise<PatientProfileData> {
+  const { apiBaseUrl } = getApiConfig();
+  const res = await apiFetch(`${apiBaseUrl}/api/patient/profile`, {
+    method: 'PATCH',
+    headers: buildAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { detail?: string };
+    throw new Error(err.detail || `Failed to update profile (${res.status})`);
+  }
+  return (await res.json()) as PatientProfileData;
+}
+
+export async function fetchPatientDoctorsApi(): Promise<PatientLinkedDoctor[]> {
+  const { apiBaseUrl } = getApiConfig();
+  const res = await apiFetch(`${apiBaseUrl}/api/patient/doctors`, {
+    headers: buildAuthHeaders(),
+  });
+  if (!res.ok) throw new Error(`Failed to load linked doctors (${res.status})`);
+  return (await res.json()) as PatientLinkedDoctor[];
+}
+
+export async function revokeDoctorByIdApi(doctorId: string): Promise<void> {
+  const { apiBaseUrl } = getApiConfig();
+  const res = await apiFetch(
+    `${apiBaseUrl}/api/links/doctor/${encodeURIComponent(doctorId)}`,
+    { method: 'DELETE', headers: buildAuthHeaders() },
+  );
+  if (!res.ok) throw new Error(`Failed to revoke doctor (${res.status})`);
 }

@@ -2,43 +2,83 @@
 
 A mobile-first React PWA precision-medicine companion for adults aged 30–60 managing long-term conditions on daily medications.
 
-> **Hard Safety Guardrail:** Between Visits strictly captures and reports adherence and symptoms. It **never** suggests changing, skipping, or stopping a dose.
+> **Hard Safety Guardrail:** Between Visits strictly captures and reports adherence and symptoms. It **never** suggests changing, skipping, or stopping a dose. Every symptom confirmation reinforces: *"Continue your dose as prescribed. Never change your dose without asking your doctor."*
 
-## v1 Architecture (100% Frontend)
-- **Framework:** React 19 + TypeScript + Vite
-- **Styling:** Tailwind CSS v4 (`@tailwindcss/vite`)
-- **State & Persistence:** Zustand `persist` in `localStorage` (zero backend or API keys required)
-- **Routing:** `react-router-dom`
-- **PWA:** `vite-plugin-pwa` (installable on Android/iOS)
-- **Voice Input:** Browser-native Web Speech API (`SpeechRecognition`) with graceful fallback
-- **1-Page PDF Export:** `react-to-print` + `@media print` CSS
+For the complete feature audit, known gaps, v2 roadmap, and deployment checklist, see **[ANALYSIS_AND_DEPLOY.md](ANALYSIS_AND_DEPLOY.md)**.
+
+---
+
+## Dual-Mode Architecture (v1 Mock & v2 Live)
+
+- **v1 (100% Frontend Demo Mode — default when `VITE_USE_MOCK=true`):**
+  - React 19 + TypeScript + Vite + Tailwind CSS v4 (`@tailwindcss/vite`)
+  - Zustand `persist` (`localStorage`) pre-seeded with **Arun Sarkar** (age 50, `Telma 40mg` with dose change 7 days ago, `Metformin 500mg`, 6 days of logs + 1 missed night log)
+  - Zero backend or API keys required; free switching between Patient / Doctor / Admin for demos
+- **v2 (Live Full-Stack Mode — `VITE_USE_MOCK=false`):**
+  - **FastAPI + PostgreSQL 18** backend (`backend/`) exposed via **Cloudflare Tunnel (`cloudflared`)** or **ngrok**
+  - SQLAlchemy 2.0 + Alembic migrations + UUID primary keys (zero-rewrite ready for Supabase in v3)
+  - Pseudonymized `patient_hash` (`HMAC-SHA256`) on all clinical records
+  - JWT + RBAC (`patient`, `doctor`, `admin`) — all routes strictly protected in v2 mode
+  - QR + 6-digit single-use code doctor–patient linking (with 5-attempt lockout & revoke)
+  - Two LLM endpoints (`ollama` / `gemini` / `openai`) with deterministic hard red-flag bypass, Python repeated-pattern detection, and post-LLM safety validators
+
+---
 
 ## Running Locally
+
+### 1. Frontend
 ```powershell
 npm install
 npm run dev
 ```
+Open `http://localhost:5173`.
 
-Build and preview the production PWA:
+Scripts:
+- `npm run lint` — `oxlint`
+- `npm test` — `vitest run`
+- `npm run build` — `tsc -b && vite build` (generates installable PWA + `dist/sw.js`)
+- `npm run preview` — preview production build locally
+
+### 2. Backend (v2)
+See **[backend/README.md](backend/README.md)** for full instructions:
 ```powershell
-npm run build
-npm run preview
+cd backend
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+Copy-Item .env.example .env
+alembic upgrade head
+python -m app.seed
+uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-## Key Demo Flows
-- **Pre-Seeded Persona:** Arun Sarkar (50), emergency contact Sunita Sarkar (Spouse, `+91 98765 43210`), `Telma 40mg` (dose increase 7 days ago from `20mg` to `40mg`), `Metformin 500mg`, 6 days of adherence/symptom logs, and 1 missed night log.
-- **Medicine Reminders & Backfill (`/`):** 30-min / 5-min reminder badges, **Demo: Trigger Due Reminder** toggle button, 1-tap **Mark Taken** opening the 30-Second Check-In modal, and Missed Log Recovery prompting for the actual time the missed dose was taken.
-- **30-Second Check-In & Escalation:** *"Feeling fine"* vs. *"Something's off"* with preset symptom chips, voice input, and severity selector. Hard red-flag keywords (`chest pain`, `trouble breathing`, `shortness of breath`, `fainting`, `passed out`, `severe swelling`) immediately trigger the full-screen `High`-severity emergency modal (`tel:108` / `tel:112`, Web Audio alarm with mute, simulated spouse alert).
-- **Timeline & PDF Export (`/timeline`):** Auto-computed pattern banner anchored to the last dose change, chronological timeline, and 1-click **Export 1-Page Summary PDF**.
-- **Medication Manager (`/meds`):** Manual add/edit medicines and **Log Dose Change** (strictly no prescription or meter OCR).
-- **Doctor Portal (`/doctor`):** Switch via the top bar (**Patient App** ↔ **Doctor Tab**). Shows a queue sorted `High` → `Medium` → `Low`, live Arun Sarkar timeline, manual clinician actions (**Acknowledge**, **Request Earlier Visit**, **Send Note**), and **Run AI Doctor Review**.
+Default demo accounts (when `AUTO_SEED=true`):
+| Username | Password | Role |
+|---|---|---|
+| `patient` | `patient` | `patient` (Arun Sarkar) |
+| `doctor` | `doctor` | `doctor` (Dr. Meera Sen) |
+| `admin` | `admin` | `admin` (System Administrator) |
 
-## Switching to v2 Backend
-All triage and doctor-review calls live in `src/services/api.ts` behind `USE_MOCK` and `API_BASE_URL`:
-- `POST /api/triage`
-- `POST /api/doctor-review`
+### 3. Expose Backend via Cloudflare Tunnel
+```powershell
+cloudflared tunnel --url http://localhost:8000
+```
+Paste the `https://*.trycloudflare.com` URL into **Dev Settings** (gear icon) with **`USE_MOCK` off**, or set `VITE_USE_MOCK=false` and `VITE_API_BASE_URL` on Vercel.
 
-Click the **gear icon** in the top-right header to open **Dev Settings**, toggle `USE_MOCK` off, paste your Cloudflare Tunnel / ngrok URL (stored in `localStorage` with `ngrok-skip-browser-warning: true` sent on requests), or click **Reset Demo Data**.
+---
+
+## Key Features
+- **Medicine Reminders & Backfill (`/`):** 30-min / 5-min reminder badges, optional browser Notification alerts, **Demo: Trigger Due Reminder** toggle, 1-tap **Mark Taken**, and Missed Log Recovery prompting for actual time taken (with future-timestamp guard).
+- **30-Second Check-In & Emergency Escalation:** Preset chips + Web Speech API voice input + deterministic red flags (`chest pain`, `trouble breathing`, `shortness of breath`, `fainting`, `passed out`, `severe swelling`) triggering the full-screen `High`-severity modal (`tel:108`, `tel:112`, Web Audio alarm + mute, simulated spouse alert).
+- **Medication Manager (`/meds`):** Manual add/edit/delete and **Log Dose Change** (no prescription/meter OCR).
+- **Visit Summary Timeline (`/timeline`):** Pattern banner anchored to latest dose change + 1-click **Export 1-Page Summary PDF** (`react-to-print`).
+- **Doctor Portal (`/doctor`):** Queue sorted `High` → `Medium` → `Low`, lazy-loaded QR scanner (`html5-qrcode`), manual clinician notes, and **Run AI Doctor Review**.
+- **Admin Console (`/admin`):** Users/Roles table, searchable/filterable Audit Logs with `LLM: LIVE / FALLBACK` badges, Dev Settings, and `/api/health` check.
+- **Install / Update PWA:** Smart top-bar button that triggers native install on Android/Chrome/Edge, guides iOS Safari users, and checks/applies updates when already installed.
+
+---
 
 ## Deploying on Vercel
-Includes `vercel.json` with an SPA rewrite so direct navigation or refreshes on `/timeline`, `/meds`, or `/doctor` work without 404s.
+Includes [vercel.json](vercel.json) with SPA rewrites, `sw.js` `Cache-Control: max-age=0, must-revalidate`, and security headers. Optional environment variables (see [.env.example](.env.example)):
+- `VITE_USE_MOCK=false`
+- `VITE_API_BASE_URL=https://your-tunnel.trycloudflare.com`
