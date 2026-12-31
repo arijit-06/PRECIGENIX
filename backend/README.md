@@ -32,21 +32,28 @@ Seeded default accounts:
 | `patient` | `patient` | `patient` | Arun Sarkar (auto-generated `patient_hash`) |
 | `doctor` | `doctor` | `doctor` | Dr. Meera Sen |
 
-## 4. Start the FastAPI Server
+## 4. Start Ollama (Local LLM)
+If `LLM_PROVIDER=ollama` in `.env`, launch the Ollama desktop app or run in a separate terminal:
+```powershell
+ollama serve
+```
+Verify: `Invoke-RestMethod http://localhost:11434/api/tags` *(if stopped, the API falls back safely to deterministic rules and marks `used_llm: false` in `audit_logs`).*
+
+## 5. Start the FastAPI Server
 ```powershell
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 Health check: `http://localhost:8000/api/health`
 Swagger docs: `http://localhost:8000/docs`
 
-## 5. Expose to Vercel via Cloudflare Tunnel (`cloudflared`)
+## 6. Expose to Vercel via Cloudflare Tunnel (`cloudflared`)
 In a separate PowerShell window:
 ```powershell
 cloudflared tunnel --url http://localhost:8000
 ```
 Copy the generated `https://*.trycloudflare.com` URL, then open the **Between Visits** frontend → **Dev Settings** (gear icon or `/admin`), toggle `USE_MOCK` **off**, and paste that URL.
 
-## 6. API Endpoints
+## 7. API Endpoints
 - `GET /api/health` — DB connectivity check
 - `POST /api/auth/login` — JWT login
 - `GET /api/auth/me` — Current user profile

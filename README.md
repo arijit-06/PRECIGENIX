@@ -59,7 +59,18 @@ Default demo accounts (when `AUTO_SEED=true`):
 | `doctor` | `doctor` | `doctor` (Dr. Meera Sen) |
 | `admin` | `admin` | `admin` (System Administrator) |
 
-### 3. Expose Backend via Cloudflare Tunnel
+### 3. Start Ollama (Local LLM)
+If `LLM_PROVIDER=ollama` in `backend/.env`, make sure Ollama is running (launch the Ollama app or run in a separate terminal):
+```powershell
+ollama serve
+```
+Verify it is reachable:
+```powershell
+Invoke-RestMethod http://localhost:11434/api/tags
+```
+*(If Ollama isn't running, the backend safely falls back to deterministic rules and logs `LLM: FALLBACK` in Admin Audit Logs.)*
+
+### 4. Expose Backend via Cloudflare Tunnel
 ```powershell
 cloudflared tunnel --url http://localhost:8000
 ```

@@ -32,4 +32,4 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements.txt pytest
       - run: python -m compileall -q app alembic tests
-      - run: pytest tests/
+      - run: python -m pytest tests/
