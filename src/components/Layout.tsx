@@ -37,6 +37,7 @@ export function Layout() {
   const canShowPatientNav = useMock || authUser?.role === 'patient';
   const showRoleSwitcher = useMock;
   const showAdminIcon = useMock || authUser?.role === 'admin';
+  const showDevGear = useMock || authUser?.role === 'admin';
   const symptomLogs = useAppStore((s) => s.symptomLogs);
   const highestSeverity = getHighestActiveSeverity(symptomLogs);
   const {
@@ -164,9 +165,10 @@ export function Layout() {
                 onClick={handleLogout}
                 aria-label="Sign Out"
                 title={`Sign out (${authUser.username})`}
-                className="rounded-xl p-1.5 text-slate-500 hover:bg-slate-100 hover:text-rose-700"
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700 transition"
               >
-                <LogOut className="h-4 w-4" />
+                <LogOut className="h-3.5 w-3.5" />
+                <span>Sign out</span>
               </button>
             ) : (
               <button
@@ -174,20 +176,23 @@ export function Layout() {
                 onClick={() => navigate('/login')}
                 aria-label="Sign In"
                 title="Sign In"
-                className="rounded-xl p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition"
               >
-                <LogIn className="h-4 w-4" />
+                <LogIn className="h-3.5 w-3.5" />
+                <span>Sign in</span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => setDevOpen(true)}
-              aria-label="Open Dev Settings"
-              title="Dev Settings"
-              className="rounded-xl p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
-            >
-              <Settings className="h-4 w-4" />
-            </button>
+            {showDevGear && (
+              <button
+                type="button"
+                onClick={() => setDevOpen(true)}
+                aria-label="Open Dev Settings"
+                title="Dev Settings"
+                className="rounded-xl p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+              >
+                <Settings className="h-4 w-4" />
+              </button>
+            )}
           </div>
         </div>
       </header>

@@ -271,7 +271,7 @@ export function HomePage() {
             <p className="mt-1 text-xs text-teal-100/90">
               {useMock
                 ? patient.conditions.join(' • ')
-                : `Tag: ${getAuthUser()?.patient_hash ?? '—'}`}
+                : 'Daily medication & symptom tracker'}
             </p>
           </div>
           <div className="flex flex-col gap-1.5 shrink-0">
@@ -297,28 +297,32 @@ export function HomePage() {
           </div>
         </div>
 
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-teal-900/40 px-3 py-2 text-[11px] text-teal-100">
-          {notifSupported && !notifEnabled ? (
-            <button
-              type="button"
-              onClick={() => void requestPermission()}
-              className="inline-flex items-center gap-1 font-semibold text-teal-50 hover:underline"
-            >
-              <Bell className="h-3.5 w-3.5" />
-              Enable Alerts
-            </button>
-          ) : (
-            <span>Demo helper:</span>
-          )}
-          <button
-            type="button"
-            onClick={handleTriggerDemoReminder}
-            className="inline-flex items-center gap-1 rounded-lg bg-amber-300 px-2.5 py-1 text-[11px] font-bold text-slate-900 hover:bg-amber-200 transition"
-          >
-            <BellRing className="h-3.5 w-3.5" />
-            Demo: Trigger Due Reminder
-          </button>
-        </div>
+        {(useMock || (notifSupported && !notifEnabled)) && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-teal-900/40 px-3 py-2 text-[11px] text-teal-100">
+            {notifSupported && !notifEnabled ? (
+              <button
+                type="button"
+                onClick={() => void requestPermission()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/25 transition"
+              >
+                <Bell className="h-3.5 w-3.5" />
+                Enable Medicine Alerts
+              </button>
+            ) : (
+              <span>Presentation helper:</span>
+            )}
+            {useMock && (
+              <button
+                type="button"
+                onClick={handleTriggerDemoReminder}
+                className="inline-flex items-center gap-1 rounded-lg bg-amber-300 px-2.5 py-1 text-[11px] font-bold text-slate-900 hover:bg-amber-200 transition"
+              >
+                <BellRing className="h-3.5 w-3.5" />
+                Demo: Trigger Due Reminder
+              </button>
+            )}
+          </div>
+        )}
       </section>
 
       {/* Active Demo Reminder Banner */}

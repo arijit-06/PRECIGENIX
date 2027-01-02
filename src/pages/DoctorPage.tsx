@@ -4,6 +4,7 @@ import {
   Bot,
   CalendarClock,
   CheckCheck,
+  CheckCircle2,
   Loader2,
   Pill,
   RefreshCw,
@@ -17,6 +18,7 @@ import {
   fetchLinkedPatients,
   fetchLinkedPatientSummary,
   getApiConfig,
+  getAuthUser,
   requestDoctorReview,
   sendDoctorNoteApi,
   type LinkedPatientItem,
@@ -232,10 +234,12 @@ export function DoctorPage() {
       'Your doctor has reviewed your recent symptom logs. Continue your dose as prescribed and never change your dose without asking your doctor.',
     );
 
+  const doctorDisplayName = (!useMock ? getAuthUser()?.full_name : null) ?? 'Dr. Meera Sen';
+
   const handleRequestEarlierVisit = () =>
     void handleClinicianNote(
       'Request Earlier Visit',
-      'Dr. Meera Sen requests an earlier clinic visit this week to review your recent symptoms after your dose change. Continue your dose as prescribed until your visit.',
+      `${doctorDisplayName} requests an earlier clinic visit this week to review your recent symptoms after your dose change. Continue your dose as prescribed until your visit.`,
     );
 
   const handleSendCustomNote = async (e: React.FormEvent) => {
@@ -336,7 +340,7 @@ export function DoctorPage() {
           alerted: Boolean(l.emergencyContactAlerted),
         }))
     : (selectedSummary?.symptom_logs ?? [])
-        .filter((l) => l.log_type === 'checkin' && l.symptoms.length > 0)
+        .filter((l) => l.log_type === 'checkin' && (l.symptoms.length > 0 || Boolean(l.free_text)))
         .map((l) => ({
           id: l.id,
           severity: l.triage_severity,
@@ -660,7 +664,20 @@ export function DoctorPage() {
                   Flagged Discomforts &amp; Recent Check-Ins ({displayLogs.length})
                 </h3>
                 {displayLogs.length === 0 ? (
-                  <p className="text-xs text-slate-500">No discomforts logged yet.</p>
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 flex items-start gap-3">
+                    <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600 mt-0.5" />
+                    <div className="text-xs space-y-0.5">
+                      <p className="font-bold text-emerald-950">
+                        Newly linked — no discomfort alerts yet
+                      </p>
+                      <p className="text-emerald-800">
+                        This patient is currently low-risk with zero flagged symptoms. New check-ins and red flags will appear here automatically.
+                        {activeLinkedItem?.linked_at
+                          ? ` Linked on ${new Date(activeLinkedItem.linked_at).toLocaleDateString('en-IN')}.`
+                          : ''}
+                      </p>
+                    </div>
+                  </div>
                 ) : (
                   <div className="space-y-2.5">
                     {displayLogs.map((log) => (

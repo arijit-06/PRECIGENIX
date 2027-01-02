@@ -13,6 +13,7 @@ export function LoginPage() {
   const [emergencyPhone, setEmergencyPhone] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showDemoCreds, setShowDemoCreds] = useState(false);
 
   const currentUser = getAuthUser();
   const config = getApiConfig();
@@ -62,9 +63,20 @@ export function LoginPage() {
               <h1 className="text-lg font-bold text-slate-900">
                 {mode === 'login' ? 'Sign In' : 'Create Account'}
               </h1>
-              <p className="text-xs text-slate-500">
-                Mode: {config.useMock ? 'v1 Mock' : `v2 API`}
-              </p>
+              <span
+                className={`mt-0.5 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                  config.useMock
+                    ? 'bg-amber-100 text-amber-800'
+                    : 'bg-emerald-100 text-emerald-800'
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    config.useMock ? 'bg-amber-600' : 'bg-emerald-600'
+                  }`}
+                />
+                {config.useMock ? 'Demo Mode' : 'Connected to Clinic'}
+              </span>
             </div>
           </div>
 
@@ -191,12 +203,23 @@ export function LoginPage() {
           </button>
         </form>
 
-        {mode === 'login' && (
+        {mode === 'login' && (config.useMock || showDemoCreds ? (
           <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-1.5">
-            <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              <ShieldCheck className="h-3.5 w-3.5 text-teal-700" />
-              Demo Accounts
-            </p>
+            <div className="flex items-center justify-between">
+              <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                <ShieldCheck className="h-3.5 w-3.5 text-teal-700" />
+                Demo Accounts
+              </p>
+              {!config.useMock && (
+                <button
+                  type="button"
+                  onClick={() => setShowDemoCreds(false)}
+                  className="text-[11px] font-semibold text-slate-500 hover:underline"
+                >
+                  Hide
+                </button>
+              )}
+            </div>
             <div className="flex flex-wrap gap-1.5">
               {(['patient', 'doctor', 'admin'] as const).map((acct) => (
                 <button
@@ -213,7 +236,17 @@ export function LoginPage() {
               ))}
             </div>
           </div>
-        )}
+        ) : (
+          <div className="text-center">
+            <button
+              type="button"
+              onClick={() => setShowDemoCreds(true)}
+              className="text-[11px] font-semibold text-slate-400 hover:text-teal-700 hover:underline"
+            >
+              Show demo credentials
+            </button>
+          </div>
+        ))}
       </div>
     </div>
   );
